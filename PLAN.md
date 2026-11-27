@@ -1,79 +1,81 @@
-# PLAN: 2026-11-21 retest findings (zotero-S2)
+# PLAN: 2026-11-27 Zotero 10 review (zotero-S2)
 
-Branch: `fix/bibtex-article-booktitle` (from `main` @ `8857d08`, after PR #3).
-Source: the 2026-11-21 retest.
+Branch: `refactor/zotero10-review` (from `main` @ `93469bc`, after PR #4).
 
-PR #3 passed the retest:
+## Result
 
-- The Zotero suite: 179 passed.
-- `@inproceedings` for Vaswani 2017.
-- A DOI on every entry.
+No blocking issues. The code already follows the Zotero 10 APIs:
 
-`biber --tool --validate-datamodel` still warns 4 times, so two problems are left.
+- menus go through `Zotero.MenuManager`;
+- endpoints through `Zotero.Server.Endpoints` with a one-argument `init`;
+- files through `IOUtils`;
+- the bridge is read with `getResourceAsync`, so the jar-URI bug is fixed.
+
+All invariants in `AGENTS.md` hold. GitHub has no open issues or PRs. The PLAN items below are small cleanups.
+
+Baseline on Fedora (2026-11-27), all passing:
+
+- `npm ci`, `npm run lint:check`, `npm run build`;
+- `npm run test:bridge`: 11/11;
+- `npm run test:bibtex`: 1/1.
+
+The in-Zotero suite (`npx zotero-plugin test --no-watch --exit-on-finish`) did not run here. The agent's sandbox blocked launching the downloaded Zotero 10.0.8 binary. The owner runs it (see Verification).
 
 ## Status
 
-- [x] 1. Drop `booktitle` from `@Article` entries that also have `journal`
-- [x] 2. Fix arXiv `volume = {abs/…}`
+- [ ] 1. Pin CI to the current Zotero release
+- [ ] 2. Patch-level dependency updates
+- [ ] 3. Main-window lifecycle cleanup
 
 ---
 
-## 1. `@Article` entries that have both `journal` and `booktitle`
+## 1. Pin CI to the current Zotero release
 
-**Seen:** biber warns about `booktitle` on 3 `@Article` entries: journal papers and arXiv preprints. Semantic Scholar's BibTeX often has **both** fields, for example:
+`ci.yml` pins `ZOTERO_VERSION: "10.0.6"`. The Linux release tarball URL served 10.0.8 on 2026-11-27. The 2026-11-20 Mac test ran 10.0.9.
 
-```bibtex
-@Article{X,
-  booktitle = {arXiv.org},
-  journal = {ArXiv},
-  volume = {abs/2604.21816},
-}
-```
+**Fix:** raise the pin to the newest 10.0.x release that the tarball URL serves. It must stay inside `strict_max_version: "10.0.*"`.
 
-**Code:** `src/gui/export.ts:93-113` (`normalizeBibtexEntry`). It only acts when `booktitle` is present **and `journal` is missing**, so entries with both fields pass through unchanged.
+## 2. Patch-level dependency updates
 
-**Fix:** for `@article` (any case) with both `journal =` and `booktitle =`:
+`npm outdated` lists:
 
-- If S2 says `Conference` and not `JournalArticle`, rewrite the entry to `@inproceedings`, keep `booktitle` and drop `journal`. Confirm against real S2 output in tests or fixtures.
-- Otherwise remove the `booktitle = {…}` field line.
-  - Match a braced value with nested braces, or a quoted value, and the trailing comma.
-  - Don't break the next field.
-  - Write a small field-removal helper rather than a one-off regex, and test it on multi-line values.
+- `zotero-plugin-scaffold` 0.9.2 → 0.9.4;
+- `prettier` 3.9.10 → 3.10.1;
+- `@types/node` 24.19.2 → 24.19.4.
 
----
+**Fix:** `npm update --save` within the current ranges, then `npx prettier --write .` in case the new prettier reformats files.
 
-## 2. arXiv `volume = {abs/2604.21816}`
+Out of scope: majors (eslint 10, mocha 12, TypeScript 7). Each needs its own check.
 
-**Seen:** biber warns that `volume` is not an integer. S2 encodes arXiv ids as `journal = {ArXiv}, volume = {abs/<id>}`.
+## 3. Main-window lifecycle cleanup
 
-**Fix:** in `normalizeBibtexEntry`, when `volume` matches `^abs/(.+)$`:
+`src/hooks.ts`:
 
-- Remove `volume`.
-- Add `eprint = {<id>}` and `archivePrefix = {arXiv}` if they are missing. `bibtexFromPaper` already writes these for built entries, so reuse that code.
-- Prefer `paper.externalIds.ArXiv` as the id when it is present.
-- Keep `journal = {ArXiv}`, which biber accepts. Keep `doi` handling as it is: arXiv DOIs look like `10.48550/arXiv.<id>`.
+- `onMainWindowLoad` replaces `addon.data.ztoolkit` for every window.
+- `onMainWindowUnload` calls `ztoolkit.unregisterAll()`. Closing one of two main windows would therefore unregister the toolkit that the other window still uses.
+- Today the toolkit registers nothing (`BasicTool` only), so nothing breaks yet.
+- `removeFTL()` runs only at shutdown, not on window unload.
 
-**Tests:** extend `test/gui.export.test.ts` with:
+**Fix:**
 
-- an arXiv entry: no `volume`, has `eprint` and `archivePrefix`;
-- a journal entry with both fields: `booktitle` dropped;
-- a conference entry with both fields: becomes `@inproceedings`;
-- an entry with neither field: unchanged.
+- Create the toolkit once, in `onStartup`.
+- On window unload, only call `removeFTL(win)`.
+- Keep `unregisterAll()` at shutdown.
 
-Use realistic S2 output. If possible, add a script check that runs `biber --tool --validate-datamodel` on a generated `.bib`, but only if biber is installed. Skip it otherwise; don't add biber as a dependency.
+**Test:** the existing suite. No behavior change is expected.
 
 ---
 
 ## Verification
 
-- `npm ci && npx prettier --write . && npm run lint:check && npm run build`.
-- `node --test bridge/bridge.test.mjs`.
-- Run `test/gui.export.test.ts` outside Zotero: bundle it with esbuild and run plain mocha, as the previous agent did.
-- **Run the Zotero-hosted suite** (`npx zotero-plugin test --no-watch --exit-on-finish`) if the environment allows launching Zotero. If it is blocked, say so in the PR; the owner runs it on the Mac.
-- Run the Zotero suite from a short path. In a very long scratch path, 8 file-import tests fail with `NS_ERROR_FILE_UNRECOGNIZED_PATH`, which is an environment problem, not the code.
+- `npm run lint:check && npm run build && npm run test:bridge && npm run test:bibtex`.
+- In-Zotero suite: on Linux with the official tarball (not the Flatpak) or on the Mac. Run it from a short path:
+  `ZOTERO_PLUGIN_ZOTERO_BIN_PATH=<tarball>/zotero npx zotero-plugin test --no-watch --exit-on-finish`.
+- CI green on the PR.
 
 ## Commits
 
-1. `fix(export): drop booktitle from S2 @Article entries that have a journal`
-2. `fix(export): turn S2 arXiv volume into eprint fields`
-3. `docs(plan): mark retest fixes done`. Run `npx prettier --write PLAN.md`: PLAN.md is tracked and CI runs `prettier --check`.
+1. `ci: test against Zotero 10.0.x latest release`
+2. `chore(deps): patch-level updates`
+3. `refactor(hooks): create the toolkit once and drop window FTL on unload`
+4. `docs(plan): mark review items done`
