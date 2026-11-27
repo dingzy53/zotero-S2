@@ -23,9 +23,9 @@ The in-Zotero suite (`npx zotero-plugin test --no-watch --exit-on-finish`) did n
 
 ## Status
 
-- [ ] 1. Pin CI to the current Zotero release
-- [ ] 2. Patch-level dependency updates
-- [ ] 3. Main-window lifecycle cleanup
+- [x] 1. Pin CI to the current Zotero release
+- [x] 2. Patch-level dependency updates
+- [x] 3. Main-window lifecycle cleanup
 
 ---
 
@@ -33,7 +33,7 @@ The in-Zotero suite (`npx zotero-plugin test --no-watch --exit-on-finish`) did n
 
 `ci.yml` pins `ZOTERO_VERSION: "10.0.6"`. The Linux release tarball URL served 10.0.8 on 2026-11-27. The 2026-11-20 Mac test ran 10.0.9.
 
-**Fix:** raise the pin to the newest 10.0.x release that the tarball URL serves. It must stay inside `strict_max_version: "10.0.*"`.
+**Fix:** raise the pin to the newest 10.0.x release that the tarball URL serves. It must stay inside `strict_max_version: "10.0.*"`. Done: 10.0.8 (10.0.9 and later have no Linux tarball).
 
 ## 2. Patch-level dependency updates
 
@@ -58,7 +58,7 @@ Out of scope: majors (eslint 10, mocha 12, TypeScript 7). Each needs its own che
 
 **Fix:**
 
-- Create the toolkit once, in `onStartup`.
+- Create the toolkit once. It already is, in the `Addon` constructor, so the per-window copy is simply dropped.
 - On window unload, only call `removeFTL(win)`.
 - Keep `unregisterAll()` at shutdown.
 
