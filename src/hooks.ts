@@ -1,5 +1,4 @@
 import { initLocale } from "./utils/locale";
-import { createZToolkit } from "./utils/ztoolkit";
 import { onPrefsLoad, registerPrefsPane } from "./modules/preferences";
 import {
   ensureToken,
@@ -39,13 +38,13 @@ async function onStartup() {
 }
 
 async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
-  // Create ztoolkit for every window
-  addon.data.ztoolkit = createZToolkit();
   addFTL(win);
 }
 
-async function onMainWindowUnload(_win: Window): Promise<void> {
-  ztoolkit.unregisterAll();
+// The toolkit is shared by all windows (created once in Addon), so closing
+// one window must not unregister it; onShutdown does that.
+async function onMainWindowUnload(win: Window): Promise<void> {
+  removeFTL(win);
 }
 
 function onShutdown(): void {

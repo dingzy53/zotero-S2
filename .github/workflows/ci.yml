@@ -16,7 +16,7 @@ concurrency:
 env:
   # The Zotero release the tests run in. Keep it within strict_min_version …
   # strict_max_version in addon/manifest.json.
-  ZOTERO_VERSION: "10.0.6"
+  ZOTERO_VERSION: "10.0.8"
 
 jobs:
   lint:
