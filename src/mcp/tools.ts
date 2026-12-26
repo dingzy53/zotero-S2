@@ -28,6 +28,7 @@ import {
 import {
   ParsedId,
   idsFromPaper,
+  withInputIds,
   normalizeTitle,
   parseIdentifier,
 } from "../zotero/identifiers";
@@ -890,7 +891,7 @@ export const TOOLS: ToolDef[] = [
       }> = [];
 
       for (let i = 0; i < ids.length; i++) {
-        const paper = papers[i];
+        const paper = papers[i] ? withInputIds(papers[i]!, parsed[i]) : null;
         const row: Row = { id: ids[i] };
         rows.push(row);
         // Zotero's own lookup can still resolve a DOI or arXiv id S2 lacks
@@ -913,7 +914,7 @@ export const TOOLS: ToolDef[] = [
             if (Date.now() >= ctx.deadline) throw new ToolError(OUT_OF_TIME);
             const found = await findExisting(
               lib,
-              paper ? idsFromPaper(paper) : byId!,
+              paper ? { ...parsed[i], ...idsFromPaper(paper) } : byId!,
             );
             let item: Zotero.Item;
             if (found) {

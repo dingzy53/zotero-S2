@@ -6,7 +6,11 @@ import {
   splitName,
 } from "../src/zotero/s2ToZotero";
 import type { S2Paper } from "../src/s2/types";
-import { parseIdentifier } from "../src/zotero/identifiers";
+import {
+  idsFromPaper,
+  withInputIds,
+  parseIdentifier,
+} from "../src/zotero/identifiers";
 import { compactSnippet } from "../src/s2/fields";
 import { ARXIV_ONLY, ATTENTION, DEEP_LEARNING } from "./fixtures";
 
@@ -269,4 +273,29 @@ describe("parseIdentifier", function () {
       assert.equal(parseIdentifier(input).s2Query, expected);
     });
   }
+});
+
+describe("identifier merging", function () {
+  it("keeps input IDs without mutating sparse S2 responses", function () {
+    const parsed = parseIdentifier("DOI:10.1234/Example");
+    const result = { paperId: "ABC", externalIds: null };
+    const merged = { ...parsed, ...idsFromPaper(result) };
+    assert.equal(merged.doi, "10.1234/example");
+    assert.equal(merged.s2Id, "abc");
+    assert.notProperty(merged, "arxiv");
+    const paper = withInputIds(result, { ...parsed, arxiv: "2401.00001" });
+    assert.deepEqual(paper.externalIds, {
+      DOI: "10.1234/example",
+      ArXiv: "2401.00001",
+    });
+    assert.isNull(result.externalIds);
+  });
+
+  it("uses the resolved DOI when the service supplies it", function () {
+    const paper = withInputIds(
+      { paperId: "abc", externalIds: { DOI: "10.1234/new" } },
+      { doi: "10.1234/old" },
+    );
+    assert.equal(paper.externalIds?.DOI, "10.1234/new");
+  });
 });

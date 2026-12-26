@@ -144,19 +144,26 @@ export function parseIdentifier(raw: string): ParsedId {
 
 export function idsFromPaper(paper: S2Paper): PaperIds {
   const ext = paper.externalIds ?? {};
-  return {
-    doi: ext.DOI ? normalizeDOI(ext.DOI) : undefined,
-    arxiv: ext.ArXiv ? normalizeArxiv(ext.ArXiv) : undefined,
-    s2Id: paper.paperId?.toLowerCase(),
-    corpusId:
-      paper.corpusId != null
-        ? String(paper.corpusId)
-        : ext.CorpusId != null
-          ? String(ext.CorpusId)
-          : undefined,
-    title: paper.title,
-    year: paper.year ?? undefined,
-  };
+  const ids: PaperIds = {};
+  if (ext.DOI?.trim()) ids.doi = normalizeDOI(ext.DOI);
+  if (ext.ArXiv?.trim()) ids.arxiv = normalizeArxiv(ext.ArXiv);
+  if (paper.paperId) ids.s2Id = paper.paperId.toLowerCase();
+  const corpus = paper.corpusId ?? ext.CorpusId;
+  if (corpus != null) ids.corpusId = String(corpus);
+  if (paper.title) ids.title = paper.title;
+  if (paper.year != null) ids.year = paper.year;
+  return ids;
+}
+
+/** Keep supplied identifiers for translator lookup, storage and later retries. */
+export function withInputIds(paper: S2Paper, input: PaperIds): S2Paper {
+  const externalIds = { ...paper.externalIds };
+  if (input.doi && !externalIds.DOI?.trim()) externalIds.DOI = input.doi;
+  if (input.arxiv && !externalIds.ArXiv?.trim())
+    externalIds.ArXiv = input.arxiv;
+  if (input.corpusId && externalIds.CorpusId == null)
+    externalIds.CorpusId = input.corpusId;
+  return { ...paper, externalIds };
 }
 
 /** Reads `Key: value` lines from a Zotero Extra field. */
