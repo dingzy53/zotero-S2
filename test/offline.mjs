@@ -13,6 +13,7 @@ const suites = [
   "mapping",
   "lookup",
   "mcp",
+  "pdf",
   "s2client",
 ];
 const dir = await mkdtemp(join(tmpdir(), "zotero-s2-tests-"));

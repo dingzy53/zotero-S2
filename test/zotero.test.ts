@@ -1054,7 +1054,8 @@ describe("adding PDF files", function () {
     const cases: Array<[Record<string, unknown>, RegExp]> = [
       [{ path: "relative/paper.pdf" }, /absolute/],
       [{ path: PathUtils.join(dir, "missing.pdf") }, /No file/],
-      [{ path: dir }, /not a file/],
+      [{ path: dir }, /end in \.pdf/],
+      [{ path: PathUtils.join(dir, "missing.txt") }, /end in \.pdf/],
       [{ path: txt }, /end in \.pdf/],
       [{ path: html }, /not a PDF/],
       [{ path: empty }, /empty/],
@@ -1159,6 +1160,21 @@ describe("adding PDF files", function () {
         pageURL: "https://example.org/article/123",
       });
       assert.lengthOf(pdfChildren(parent), 1);
+    });
+
+    it("imports a decoded DOI as a single valid attachment filename", async function () {
+      api.downloadFirstAvailableFile = async (
+        _resolvers: unknown,
+        path: string,
+      ) => {
+        await IOUtils.write(path, pdfBytes());
+        return { url: "https://example.org/10.1234%2Fpaper.pdf", props: {} };
+      };
+      const result = await runTool("zotero_add_pdf_from_url", {
+        url: "https://example.org/article",
+        recognize: false,
+      });
+      assert.equal(track(result).attachmentFilename, "10.1234-paper.pdf");
     });
 
     it("saves a landing page's PDF standalone", async function () {

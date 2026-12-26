@@ -129,6 +129,7 @@ export async function checkPDFFile(path: string): Promise<number> {
   if (!PathUtils.isAbsolute(path)) {
     throw new ToolError("path must be an absolute path on the Zotero computer");
   }
+  if (!/\.pdf$/i.test(path)) throw new ToolError("path must end in .pdf");
   let info: { type?: string; size?: number };
   try {
     info = await IOUtils.stat(path);
@@ -136,7 +137,6 @@ export async function checkPDFFile(path: string): Promise<number> {
     throw new ToolError(`No file at ${path}`);
   }
   if (info.type !== "regular") throw new ToolError(`${path} is not a file`);
-  if (!/\.pdf$/i.test(path)) throw new ToolError("path must end in .pdf");
   const size = info.size ?? 0;
   if (size === 0) throw new ToolError("The file is empty");
   if (size > MAX_PDF_BYTES) {
@@ -292,11 +292,21 @@ export async function importPDFFile(
 }
 
 /** A sanitized base name from the URL's last path segment, if it names a PDF. */
-function baseNameFromURL(url: string): string | undefined {
+export function baseNameFromURL(
+  url: string,
+  sanitize: (name: string) => string = (name) =>
+    Zotero.File.getValidFileName(name),
+): string | undefined {
   try {
     const leaf = decodeURIComponent(new URL(url).pathname.split("/").pop()!);
     const m = /^(.+)\.pdf$/i.exec(leaf);
-    return m ? m[1] : undefined;
+    if (!m) return;
+    // A decoded DOI can contain separators even though we split at the last slash.
+    const name = sanitize(m[1].replace(/[\\/]/g, "-"))
+      .trim()
+      .replace(/[. ]+$/, "");
+    if (!name || /[\\/]/.test(name)) return;
+    return name;
   } catch {
     return undefined;
   }
