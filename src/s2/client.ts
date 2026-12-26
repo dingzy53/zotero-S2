@@ -93,9 +93,13 @@ function parseRetryAfter(value: string | null): number | null {
 }
 
 function encodeId(id: string): string {
-  return encodeURIComponent(id.trim())
-    .replace(/%2F/gi, "/")
-    .replace(/%3A/gi, ":");
+  const raw = id.trim();
+  if (!raw || raw.split("/").some((part) => part === "." || part === "..")) {
+    throw new S2Error("Expected a valid paper identifier.", null, 0);
+  }
+  // Only DOI and legacy arXiv IDs have a slash in the Graph path itself.
+  const encoded = encodeURIComponent(raw).replace(/^([a-z]+)%3A/i, "$1:");
+  return /^(?:doi|arxiv):/i.test(raw) ? encoded.replace(/%2F/gi, "/") : encoded;
 }
 
 type Query = Record<string, string | number | boolean | undefined | null>;
@@ -320,7 +324,14 @@ export class S2Client {
     });
   }
 
-  authorPapers(stats: CallStats, authorId: string, query: Query) {
+  async authorPapers(stats: CallStats, authorId: string, query: Query) {
+    if (!/^\d+$/.test(authorId.trim())) {
+      throw new S2Error(
+        "Expected a numeric Semantic Scholar author ID.",
+        null,
+        0,
+      );
+    }
     return this.request(
       `${GRAPH_BASE}/author/${encodeId(authorId)}/papers`,
       stats,

@@ -374,6 +374,29 @@ describe("S2Client", function () {
     assert.equal(err.status, 403);
   });
 
+  it("distinguishes numeric authors from URL and DOI paper identifiers", async function () {
+    const { s2, seen } = client([async () => response(200, {})]);
+    const invalid = await s2
+      .authorPapers(newStats(), "author/name", {})
+      .catch((e) => e);
+    assert.instanceOf(invalid, S2Error);
+    assert.lengthOf(seen, 0);
+    await s2.authorPapers(newStats(), " 1234 ", {});
+    await s2.paperRelations(
+      newStats(),
+      "references",
+      "URL:https://example.org/a/b?q=1",
+      {},
+    );
+    await s2.recommendForPaper(newStats(), "DOI:10.1000/foo", {});
+    assert.include(seen[0].url, "/author/1234/papers");
+    assert.include(
+      seen[1].url,
+      "/paper/URL:https%3A%2F%2Fexample.org%2Fa%2Fb%3Fq%3D1/references",
+    );
+    assert.include(seen[2].url, "/forpaper/DOI:10.1000/foo");
+  });
+
   it("builds the batch request and flag-style query params", async function () {
     const { s2, seen } = client([async () => response(200, [null])]);
     await s2.paperBatch(newStats(), ["DOI:10.1/x"]);
