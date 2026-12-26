@@ -198,11 +198,23 @@ export class S2Client {
       if (!ran) throw outOfTime(lastStatus, attempt);
       stats.s2Calls++;
 
-      if (res && res.status >= 200 && res.status < 300) return res.body;
+      const success = res && res.status >= 200 && res.status < 300;
+      if (success && res?.body !== null && typeof res?.body === "object") {
+        return res.body;
+      }
 
+      // A captive portal or intermediary can return HTML with status 200.
+      // Keep one retry inside the same limiter and deadline as other errors.
+      if (res && success && attempt > 0) {
+        throw new S2Error(
+          "Semantic Scholar returned an empty or non-JSON response. Try again later.",
+          res.status,
+          attempt + 1,
+        );
+      }
       const status = res?.status || null;
       const retriable =
-        !res || res.status === 0 || RETRY_STATUSES.has(res.status);
+        success || !res || res.status === 0 || RETRY_STATUSES.has(res.status);
       if (!retriable || attempt >= MAX_RETRIES) {
         throw new S2Error(
           describeFailure(status, res?.body, networkError, attempt + 1),
@@ -281,11 +293,31 @@ export class S2Client {
     fields = FULL_FIELDS,
   ): Promise<Array<S2Paper | null>> {
     if (!ids.length) return [];
-    return this.request(`${GRAPH_BASE}/paper/batch`, stats, {
-      method: "POST",
-      query: { fields },
-      body: { ids: ids.map((id) => id.trim()) },
-    });
+    const rows: unknown = await this.request(
+      `${GRAPH_BASE}/paper/batch`,
+      stats,
+      {
+        method: "POST",
+        query: { fields },
+        body: { ids: ids.map((id) => id.trim()) },
+      },
+    );
+    if (
+      !Array.isArray(rows) ||
+      rows.length !== ids.length ||
+      rows.some(
+        (row) =>
+          row !== null &&
+          (typeof row !== "object" || typeof row.paperId !== "string"),
+      )
+    ) {
+      throw new S2Error(
+        "Semantic Scholar returned an incomplete paper batch. Try again later.",
+        200,
+        1,
+      );
+    }
+    return rows;
   }
 
   paperRelations(

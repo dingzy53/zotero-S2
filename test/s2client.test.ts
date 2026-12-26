@@ -200,6 +200,31 @@ describe("S2Client", function () {
     assert.deepEqual(limiter.pauses, [3000]);
   });
 
+  it("retries malformed HTTP successes once without mistaking them for an empty search", async function () {
+    const { s2, seen } = client([
+      async () => response(200, null),
+      async () => response(200, { data: [] }),
+    ]);
+    const stats = newStats();
+    assert.deepEqual(await s2.searchPapers(stats, { query: "x" }), {
+      data: [],
+    });
+    assert.lengthOf(seen, 2);
+    assert.equal(stats.retries, 1);
+    const broken = client([async () => response(200, "not JSON")]);
+    const error = await broken.s2.matchTitle(newStats(), "x").catch((e) => e);
+    assert.instanceOf(error, S2Error);
+    assert.include(error.message, "non-JSON");
+    assert.lengthOf(broken.seen, 2);
+  });
+
+  it("rejects a truncated batch before rows can be matched to the wrong IDs", async function () {
+    const { s2 } = client([async () => response(200, [null])]);
+    const error = await s2.paperBatch(newStats(), ["A", "B"]).catch((e) => e);
+    assert.instanceOf(error, S2Error);
+    assert.include(error.message, "incomplete paper batch");
+  });
+
   it("retries network errors (status 0 / thrown)", async function () {
     const { s2 } = client([
       async () => {
