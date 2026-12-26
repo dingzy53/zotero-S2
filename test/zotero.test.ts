@@ -1147,6 +1147,39 @@ describe("adding PDF files", function () {
       };
     }
 
+    it("joins a pending URL import and deduplicates identical bytes from another URL", async function () {
+      const parent = await parentItem("Pending URL");
+      const bytes = pdfBytes();
+      const before = await tempLeftovers();
+      let downloads = 0;
+      api.downloadFirstAvailableFile = async (
+        _resolvers: unknown,
+        path: string,
+      ) => {
+        downloads++;
+        await Zotero.Promise.delay(350);
+        await IOUtils.write(path, bytes);
+        return { url: "https://example.org/file.pdf" };
+      };
+      const args = {
+        url: "https://example.org/page",
+        parent_item_key: parent.key,
+      };
+      const first = await runTool("zotero_add_pdf_from_url", args, [], 75);
+      assert.equal(first.status, "pending");
+      const second = await runTool("zotero_add_pdf_from_url", args);
+      assert.equal(second.status, "attached");
+      assert.equal(downloads, 1);
+      const same = await runTool("zotero_add_pdf_from_url", {
+        ...args,
+        url: "https://example.org/other",
+      });
+      assert.equal(same.status, "already");
+      assert.equal(same.attachmentKey, second.attachmentKey);
+      assert.lengthOf(pdfChildren(parent), 1);
+      assert.equal(await tempLeftovers(), before);
+    });
+
     it("follows a landing page for a parent item", async function () {
       stub(true);
       const parent = await parentItem("PDF URL test");

@@ -1,5 +1,17 @@
 import { assert } from "chai";
-import { baseNameFromURL } from "../src/zotero/pdf";
+import { baseNameFromURL, waitForDownload } from "../src/zotero/pdf";
+
+describe("PDF deadlines", function () {
+  it("returns pending without interrupting a late completion", async function () {
+    let finish!: (value: string) => void;
+    const work = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    assert.equal(await waitForDownload(work, Date.now()), "pending");
+    finish("attached");
+    assert.equal(await waitForDownload(work, Date.now() + 5000), "attached");
+  });
+});
 
 describe("download filenames", function () {
   it("replaces decoded separators before Zotero normalizes the filename", function () {

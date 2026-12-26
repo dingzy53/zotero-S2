@@ -49,15 +49,25 @@ export function attachPDFBy(
   item: Zotero.Item,
   paper?: S2Paper | null,
 ): Promise<PdfStatus> {
-  const attempt = attachPDF(item, paper);
+  return waitForDownload(attachPDF(item, paper), deadline);
+}
+
+export async function waitForDownload<T>(
+  attempt: Promise<T>,
+  deadline: number,
+): Promise<T | "pending"> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<PdfStatus>((resolve) => {
+  const timeout = new Promise<"pending">((resolve) => {
     timer = setTimeout(
       () => resolve("pending"),
       Math.max(0, deadline - Date.now()),
     );
   });
-  return Promise.race([attempt, timeout]).finally(() => clearTimeout(timer));
+  try {
+    return await Promise.race([attempt, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function attachOnce(
@@ -81,9 +91,13 @@ async function attachOnce(
     }
     resolvers.push(...Attachments().getFileResolvers(item));
 
-    const attachment = await downloads.run(async () =>
-      // Something else may have attached one while we waited for a slot
-      hasPDF(item) ? "already" : Attachments().addFileFromURLs(item, resolvers),
+    const attachment = await serializeOnParent(item.id, () =>
+      downloads.run(async () =>
+        // A local or URL import may have attached one while we waited.
+        hasPDF(item)
+          ? "already"
+          : Attachments().addFileFromURLs(item, resolvers),
+      ),
     );
     if (attachment === "already") return "already";
     return attachment ? "attached" : "not_found";
@@ -516,25 +530,39 @@ async function resolveFromURL<T>(
   return got;
 }
 
-/** Downloads a direct PDF link or an article landing page into Zotero. */
+const urlImports = new Map<string, Promise<ImportResult>>();
+
+/** Join a running download for the same parent. Different URLs can still
+ * identify the same PDF, so importPDFFile also compares the actual bytes. */
 export async function importPDFFromURL(
   url: string,
   target: PdfTarget,
-): Promise<ImportResult> {
+  deadline: number,
+): Promise<ImportResult | { status: "pending"; hint: string }> {
   checkDownloadURL(url);
-
-  if ("parent" in target) {
-    // Zotero names, records and saves the attachment the same way as Find Available PDF
-    const att = await resolveFromURL(url, (resolvers, options) =>
-      Attachments().addFileFromURLs(target.parent, resolvers, options),
-    );
-    return {
-      status: "attached",
-      attachmentKey: att.key,
-      parent: describeItem(target.parent),
-    };
+  if (Date.now() >= deadline)
+    throw new ToolError("No time left to start this download. Try again.");
+  const key =
+    "parent" in target ? JSON.stringify([target.parent.id, url]) : null;
+  let attempt = key ? urlImports.get(key) : undefined;
+  if (!attempt) {
+    attempt = downloadAndImport(url, target).finally(() => {
+      if (key) urlImports.delete(key);
+    });
+    if (key) urlImports.set(key, attempt);
   }
+  const result = await waitForDownload(attempt, deadline);
+  if (result !== "pending") return result;
+  return {
+    status: "pending",
+    hint: "The download or import is still running in Zotero. Check the target item or collection before retrying.",
+  };
+}
 
+async function downloadAndImport(
+  url: string,
+  target: PdfTarget,
+): Promise<ImportResult> {
   const tmp = tempPDFPath();
   try {
     const got = await resolveFromURL(url, (resolvers, options) =>

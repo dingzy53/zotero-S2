@@ -1083,7 +1083,7 @@ export const TOOLS: ToolDef[] = [
     name: "zotero_add_pdf_from_url",
     title: "Add a PDF from a URL",
     description:
-      "Download a PDF into Zotero. Works with direct PDF links and with article landing pages (Zotero follows the page to its PDF). With parent_item_key it is attached to that item; otherwise it is saved standalone (optionally into a collection) and Zotero's metadata recognizer creates a parent item. Many publisher sites refuse automated downloads; the error then says what the site answered. If so, or if the PDF is already on disk, fetch the file yourself and use zotero_add_pdf_file.",
+      "Download a PDF into Zotero. Works with direct PDF links and with article landing pages (Zotero follows the page to its PDF). With parent_item_key it is attached to that item; otherwise it is saved standalone (optionally into a collection) and Zotero's metadata recognizer creates a parent item. A slow import returns status pending and continues in Zotero. Check the library before retrying. Many publisher sites refuse automated downloads; the error then says what the site answered. If so, or if the PDF is already on disk, fetch the file yourself and use zotero_add_pdf_file.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1101,9 +1101,13 @@ export const TOOLS: ToolDef[] = [
       destructiveHint: false,
       openWorldHint: true,
     },
-    async handler(args) {
+    async handler(args, ctx) {
       const lib = resolveLibraryID(args.library_id, true);
-      return importPDFFromURL(args.url, await pdfTarget(lib, args));
+      return importPDFFromURL(
+        args.url,
+        await pdfTarget(lib, args),
+        ctx.deadline,
+      );
     },
   },
   {
