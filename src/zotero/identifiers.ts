@@ -27,12 +27,33 @@ export const S2_PREFIXES: Record<string, string> = {
   url: "URL",
 };
 
+const DOI_URL = /^(?:https?:\/\/)?(?:dx\.)?doi\.org\//i;
+
 export function normalizeDOI(doi: string): string {
-  return doi
-    .trim()
-    .replace(/^(?:https?:\/\/)?(?:dx\.)?doi\.org\//i, "")
-    .replace(/^doi:\s*/i, "")
-    .toLowerCase();
+  let value = doi.trim().replace(/^doi:\s*/i, "");
+  const fromURL = DOI_URL.test(value);
+  if (fromURL) value = value.replace(DOI_URL, "").split(/[?#]/, 1)[0];
+  if (fromURL || /^10\.\d+%2f/i.test(value)) {
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      // Some suffixes contain a literal percent sign. Keep those intact.
+      value = value.replace(/%2f/gi, "/");
+    }
+  }
+  let excess = 0;
+  for (const c of value) {
+    if (c === ")") excess++;
+    if (c === "(") excess--;
+  }
+  let end = value.length;
+  while (end) {
+    const c = value[end - 1];
+    if (c === ")" && excess > 0) excess--;
+    else if (!".,;".includes(c)) break;
+    end--;
+  }
+  return value.slice(0, end).toLowerCase();
 }
 
 export function normalizeArxiv(id: string): string {
@@ -83,7 +104,9 @@ export function parseIdentifier(raw: string): ParsedId {
         return { corpusId: rest.trim(), s2Query: `CorpusId:${rest.trim()}` };
       case "url": {
         // S2 rejects `URL:https://doi.org/…` (400), so read the URL ourselves first
-        const inner = parseIdentifier(rest);
+        const inner = parseIdentifier(
+          rest.trim().replace(/^(?:url:\s*)+/i, ""),
+        );
         return inner.doi || inner.arxiv
           ? inner
           : { s2Query: `URL:${rest.trim()}` };
@@ -97,7 +120,11 @@ export function parseIdentifier(raw: string): ParsedId {
   }
   const fromURL = arxivFromURL(input);
   if (fromURL) return { arxiv: fromURL, s2Query: `ARXIV:${fromURL}` };
-  if (/^https?:\/\//i.test(input) && !/doi\.org\//i.test(input)) {
+  if (DOI_URL.test(input) || /^10\.\d{4,9}%2f/i.test(input)) {
+    const doi = normalizeDOI(input);
+    if (DOI_RE.test(doi)) return { doi, s2Query: `DOI:${doi}` };
+  }
+  if (/^https?:\/\//i.test(input)) {
     return { s2Query: `URL:${input}` };
   }
   const doiMatch = DOI_RE.exec(input);

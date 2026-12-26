@@ -216,6 +216,18 @@ describe("parseIdentifier", function () {
     ["DOI:10.1038/NATURE14539", "DOI:10.1038/nature14539"],
     ["https://doi.org/10.1038/nature14539", "DOI:10.1038/nature14539"],
     ["10.1038/nature14539", "DOI:10.1038/nature14539"],
+    [
+      "https://doi.org/10.1038%2Fnature14539?from=web#sec",
+      "DOI:10.1038/nature14539",
+    ],
+    ["URL:https://dx.doi.org/10.1234/a%28b%29#part", "DOI:10.1234/a(b)"],
+    ["10.1234/series(1)).", "DOI:10.1234/series(1)"],
+    ["10.1234/series(1);", "DOI:10.1234/series(1)"],
+    ["10.1234%2Fab%cd", "DOI:10.1234/ab%cd"],
+    [
+      "https://example.org/doi.org/10.1234/a",
+      "URL:https://example.org/doi.org/10.1234/a",
+    ],
     ["arXiv:1706.03762v5", "ARXIV:1706.03762"],
     ["https://arxiv.org/abs/1706.03762v2", "ARXIV:1706.03762"],
     ["https://arxiv.org/pdf/1706.03762.pdf", "ARXIV:1706.03762"],
