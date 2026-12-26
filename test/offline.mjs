@@ -7,7 +7,14 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import Mocha from "mocha";
 
-const suites = ["gui.export", "gui.model", "mapping", "mcp", "s2client"];
+const suites = [
+  "gui.export",
+  "gui.model",
+  "mapping",
+  "lookup",
+  "mcp",
+  "s2client",
+];
 const dir = await mkdtemp(join(tmpdir(), "zotero-s2-tests-"));
 try {
   const outfile = join(dir, "tests.mjs");

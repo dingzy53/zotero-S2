@@ -26,10 +26,8 @@ import {
   itemYear,
 } from "../zotero/dedupe";
 import {
-  ParsedId,
   idsFromPaper,
   withInputIds,
-  normalizeTitle,
   parseIdentifier,
 } from "../zotero/identifiers";
 import {
@@ -51,6 +49,7 @@ import {
 import { classifyItemType, s2ToZotero } from "../zotero/s2ToZotero";
 import { libraryWrites } from "../zotero/writeLock";
 import { ToolError, errorMessage } from "./errors";
+import { NOT_AN_S2_ID, batchLookup, lookupItems } from "./lookup";
 import { JSONSchema } from "./schema";
 
 export interface ToolContext {
@@ -165,82 +164,6 @@ function s2QueryForItem(item: Zotero.Item): string | null {
   const arxiv = itemArxiv(item);
   if (arxiv) return `ARXIV:${arxiv}`;
   return null;
-}
-
-async function lookupItems(
-  ctx: ToolContext,
-  items: Zotero.Item[],
-  fields: string,
-  matchByTitle: boolean,
-): Promise<Array<S2Paper | null>> {
-  const queries = items.map(s2QueryForItem);
-  const withId = queries.map((q, i) => (q ? i : -1)).filter((i) => i >= 0);
-  const papers: Array<S2Paper | null> = items.map(() => null);
-  if (withId.length) {
-    const batch = await ctx.s2.paperBatch(
-      ctx.stats,
-      withId.map((i) => queries[i]!),
-      fields,
-    );
-    withId.forEach((itemIndex, j) => (papers[itemIndex] = batch[j]));
-  }
-  if (matchByTitle) {
-    for (let i = 0; i < items.length; i++) {
-      if (papers[i]) continue;
-      const title = items[i].getField("title") as string;
-      if (!title) continue;
-      const match = await ctx.s2.matchTitle(ctx.stats, title, fields);
-      // S2 returns its closest title even for a different paper. A wrong
-      // match would write its S2 id into Extra, and later runs trust that id
-      if (match && isSameWork(items[i], match)) papers[i] = match;
-    }
-  }
-  return papers;
-}
-
-const NOT_AN_S2_ID =
-  "not a paper id Semantic Scholar accepts; use a DOI, arXiv id, CorpusId or S2 paperId";
-
-/**
- * One `paperBatch` for all ids. S2 answers 400 for the whole batch when it
- * can't read one of them, so on a 400 the batch is retried once with only the
- * id forms S2 always parses, and the others come back in `rejected`. One bad
- * id must not fail the other 24.
- */
-async function batchLookup(
-  ctx: ToolContext,
-  parsed: ParsedId[],
-  fields?: string,
-): Promise<{ papers: Array<S2Paper | null>; rejected: Set<number> }> {
-  const query = (indexes: number[]) =>
-    ctx.s2.paperBatch(
-      ctx.stats,
-      indexes.map((i) => parsed[i].s2Query),
-      fields,
-    );
-  const all = parsed.map((_, i) => i);
-  try {
-    return { papers: await query(all), rejected: new Set() };
-  } catch (e) {
-    if (!(e instanceof S2Error) || e.status !== 400) throw e;
-    const safe = all.filter((i) => {
-      const p = parsed[i];
-      return !!(p.doi || p.arxiv || p.s2Id || p.corpusId);
-    });
-    // Nothing to set aside: the 400 is about something else
-    if (safe.length === all.length) throw e;
-    const found = safe.length ? await query(safe) : [];
-    const papers: Array<S2Paper | null> = parsed.map(() => null);
-    safe.forEach((i, j) => (papers[i] = found[j]));
-    return { papers, rejected: new Set(all.filter((i) => !safe.includes(i))) };
-  }
-}
-
-function isSameWork(item: Zotero.Item, paper: S2Paper): boolean {
-  const title = normalizeTitle(item.getField("title") as string);
-  if (!title || title !== normalizeTitle(paper.title ?? "")) return false;
-  const year = itemYear(item);
-  return !year || !paper.year || year === paper.year;
 }
 
 /**
@@ -1134,19 +1057,26 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const lib = resolveLibraryID(args.library_id, true);
       const items = (args.item_keys as string[]).map((k) => getItem(lib, k));
-      const papers = await lookupItems(
-        ctx,
-        items,
-        "paperId,externalIds,openAccessPdf",
-        false,
-      );
+      let papers: Array<S2Paper | null> = [];
+      let warning: string | undefined;
+      try {
+        ({ papers } = await lookupItems(
+          ctx,
+          items.map((item) => ({ query: s2QueryForItem(item) })),
+          "paperId,externalIds,openAccessPdf",
+          false,
+        ));
+      } catch (error) {
+        if (!(error instanceof S2Error)) throw error;
+        warning = `Using Zotero and arXiv resolvers only. ${error.message}`;
+      }
       const results = await Promise.all(
         items.map(async (item, i) => ({
           itemKey: item.key,
           pdf: await attachPDFBy(ctx.deadline, item, papers[i]),
         })),
       );
-      return { results, ...pdfHint(results) };
+      return { results, ...pdfHint(results), ...(warning && { warning }) };
     },
   },
   {
@@ -1269,13 +1199,26 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const lib = resolveLibraryID(args.library_id, true);
       const items = (args.item_keys as string[]).map((k) => getItem(lib, k));
-      const papers = await lookupItems(ctx, items, FULL_FIELDS, true);
+      const { papers, errors } = await lookupItems(
+        ctx,
+        items.map((item) => ({
+          query: s2QueryForItem(item),
+          title: item.getField("title") as string,
+          year: itemYear(item),
+        })),
+        FULL_FIELDS,
+        true,
+      );
       const results = [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         const paper = papers[i];
         if (!paper) {
-          results.push({ itemKey: item.key, matched: false });
+          results.push({
+            itemKey: item.key,
+            matched: false,
+            ...(errors.has(i) && { error: errors.get(i) }),
+          });
           continue;
         }
         // Before the fields: they are checked against the item's type
