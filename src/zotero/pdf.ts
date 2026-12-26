@@ -96,7 +96,9 @@ async function attachOnce(
         // A local or URL import may have attached one while we waited.
         hasPDF(item)
           ? "already"
-          : Attachments().addFileFromURLs(item, resolvers),
+          : Attachments().addFileFromURLs(item, resolvers, {
+              onBeforeRequest: checkDownloadURL,
+            }),
       ),
     );
     if (attachment === "already") return "already";
@@ -390,11 +392,13 @@ async function probePage(
   try {
     const xhr = await Zotero.HTTP.request("GET", url, {
       responseType: "text",
+      followRedirects: false,
       successCodes: false,
       errorDelayMax: 0,
       timeout: 15_000,
     } as any);
-    if (!xhr.status) return null;
+    if (!xhr.status || (xhr.status >= 300 && xhr.status < 400)) return null;
+    checkDownloadURL(xhr.responseURL || url);
     const host = new URL(xhr.responseURL || url).host;
     const type = xhr.getResponseHeader("Content-Type") ?? "";
     if (!/html/i.test(type)) {
@@ -437,6 +441,7 @@ function failureLog() {
     add,
     reasons,
     options: {
+      onBeforeRequest: checkDownloadURL,
       onRequestError(e: unknown) {
         add(describeRequestError(e));
         // false: don't retry. Same as Zotero without a handler
@@ -455,7 +460,7 @@ function failureLog() {
 }
 
 /** Zotero downloads over http(s) only; a local file needs the other tool. */
-function checkDownloadURL(url: string): void {
+export function checkDownloadURL(url: string): void {
   if (/^file:\/\//i.test(url)) {
     let path = "";
     try {
@@ -477,20 +482,58 @@ function checkDownloadURL(url: string): void {
   } catch {
     throw new ToolError("url must be a valid http(s) URL");
   }
-  const host = parsed.hostname.toLowerCase();
-  const isLoopback =
+  const host = parsed.hostname
+    .toLowerCase()
+    .replace(/\.+$/, "")
+    .replace(/^\[|\]$/g, "");
+  if (
+    parsed.username ||
+    parsed.password ||
+    !host ||
     host === "localhost" ||
-    host === "::1" ||
-    host === "[::1]" ||
-    host === "0.0.0.0" ||
-    host === "0:0:0:0:0:0:0:1" ||
-    host === "[0:0:0:0:0:0:0:1]" ||
-    /^127\./.test(host);
-  if (isLoopback) {
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    privateAddress(host)
+  ) {
     throw new ToolError(
-      "Zotero can't download from a server on this computer. For a PDF that is already on disk, use zotero_add_pdf_file with its path.",
+      "Use a public download URL without credentials. For a PDF that is already on disk, use zotero_add_pdf_file with its path.",
     );
   }
+}
+
+// URL canonicalizes IP literals, including the last 32 bits of IPv4-mapped IPv6.
+function privateAddress(host: string): boolean {
+  if (host.includes(":")) {
+    const mapped = /^::ffff:([a-f0-9]+):([a-f0-9]+)$/.exec(host);
+    if (mapped) {
+      const hi = parseInt(mapped[1], 16);
+      return privateIPv4(hi >> 8, hi & 255);
+    }
+    const first = parseInt(host.split(":")[0] || "0", 16);
+    // Unspecified/loopback, unique local, link-local and multicast.
+    return (
+      first === 0 ||
+      (first & 0xfe00) === 0xfc00 ||
+      (first & 0xffc0) === 0xfe80 ||
+      (first & 0xff00) === 0xff00
+    );
+  }
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
+  const [a, b] = host.split(".").map(Number);
+  return privateIPv4(a, b);
+}
+
+function privateIPv4(a: number, b: number): boolean {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
 }
 
 /**
@@ -507,7 +550,7 @@ async function resolveFromURL<T>(
   url: string,
   download: (
     resolvers: UrlResolver[],
-    options: Pick<DownloadOptions, "onRequestError">,
+    options: Pick<DownloadOptions, "onRequestError" | "onBeforeRequest">,
   ) => Promise<T | false>,
 ): Promise<T> {
   const failure = failureLog();
@@ -571,6 +614,7 @@ async function downloadAndImport(
         ...options,
       }),
     );
+    checkDownloadURL(got.url);
     return await importPDFFile(tmp, target, {
       ownTemp: true,
       fileBaseName: baseNameFromURL(got.url) ?? baseNameFromURL(url),

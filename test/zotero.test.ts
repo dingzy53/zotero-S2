@@ -1138,6 +1138,11 @@ describe("adding PDF files", function () {
         path: string,
         options: any,
       ) => {
+        assert.isFunction(options.onBeforeRequest);
+        assert.throws(
+          () => options.onBeforeRequest("http://localhost/"),
+          /public download URL/,
+        );
         seen.push(...resolvers);
         // Zotero reports each failed request, then carries on
         for (const e of errors) assert.isFalse(options.onRequestError(e));
@@ -1288,6 +1293,11 @@ describe("adding PDF files", function () {
         resolvers: any[],
         path: string,
       ) => {
+        assert.isFunction(options.onBeforeRequest);
+        assert.throws(
+          () => options.onBeforeRequest("http://localhost/"),
+          /public download URL/,
+        );
         seen.push(...resolvers);
         if (!resolvers[0].url) return false;
         await IOUtils.write(path, pdfBytes());

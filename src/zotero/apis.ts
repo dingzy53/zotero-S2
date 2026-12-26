@@ -15,6 +15,7 @@ export interface UrlResolver {
  */
 export interface DownloadOptions {
   enforceFileType?: boolean;
+  onBeforeRequest?: (url: string, noDelay?: boolean) => void;
   onRequestError?: (error: unknown) => boolean;
 }
 
@@ -23,7 +24,7 @@ interface AttachmentsAPI {
   addFileFromURLs(
     item: Zotero.Item,
     resolvers: Array<UrlResolver | string | (() => Promise<UrlResolver[]>)>,
-    options?: Pick<DownloadOptions, "onRequestError">,
+    options?: Pick<DownloadOptions, "onRequestError" | "onBeforeRequest">,
   ): Promise<Zotero.Item | false>;
   /** Copies (or with moveFile, moves) a local file into storage. Doesn't sniff content. */
   importFromFile(options: {
