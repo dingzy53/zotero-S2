@@ -178,7 +178,15 @@ export function relevanceQuery(q: string): string {
  */
 export function detectIdentifier(raw: string): string | null {
   const input = raw.trim();
-  if (!input || /\s/.test(input)) return null;
+  if (!input) return null;
+  // Zotero's translator appends a bracketed category after the identifier.
+  if (
+    /\s/.test(input) &&
+    !/^(?:arxiv:\s*)?(?:\d{4}\.\d{4,5}|[a-z.-]+\/\d{7})(?:v\d+)?\s+\[[a-z.-]+\]$/i.test(
+      input,
+    )
+  )
+    return null;
   const parsed = parseIdentifier(input);
   if (parsed.doi || parsed.arxiv || parsed.corpusId || parsed.s2Id)
     return parsed.s2Query;

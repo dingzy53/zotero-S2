@@ -2,6 +2,7 @@ import {
   EXTRA_CORPUS_ID,
   EXTRA_S2_ID,
   PaperIds,
+  arxivFromURL,
   extraLines,
   normalizeArxiv,
   normalizeDOI,
@@ -34,11 +35,7 @@ export function itemArxiv(item: Zotero.Item): string | undefined {
   if (/^arxiv:/i.test(archiveID)) return normalizeArxiv(archiveID);
   const fromExtra = extraLines(item.getField("extra") as string).get("arxiv");
   if (fromExtra) return normalizeArxiv(fromExtra);
-  const url = fieldOrEmpty(item, "url");
-  const m = /arxiv\.org\/(?:abs|pdf)\/([^\s?#]+?)(?:\.pdf)?(?:[?#]|$)/i.exec(
-    url,
-  );
-  return m ? normalizeArxiv(m[1]) : undefined;
+  return arxivFromURL(fieldOrEmpty(item, "url"));
 }
 
 export function itemS2Id(item: Zotero.Item): string | undefined {

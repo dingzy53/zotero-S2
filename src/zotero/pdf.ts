@@ -1,3 +1,4 @@
+import { normalizeArxiv } from "./identifiers";
 import { Semaphore } from "../s2/rateLimiter";
 import { S2Paper } from "../s2/types";
 import { ToolError, errorMessage } from "../mcp/errors";
@@ -69,7 +70,9 @@ async function attachOnce(
     const resolvers: UrlResolver[] = [];
     const oaURL = paper?.openAccessPdf?.url;
     if (oaURL) resolvers.push({ url: oaURL, accessMethod: "Semantic Scholar" });
-    const arxiv = paper?.externalIds?.ArXiv || itemArxiv(item);
+    const arxiv = paper?.externalIds?.ArXiv
+      ? normalizeArxiv(paper.externalIds.ArXiv)
+      : itemArxiv(item);
     if (arxiv) {
       resolvers.push({
         url: `https://arxiv.org/pdf/${arxiv}`,

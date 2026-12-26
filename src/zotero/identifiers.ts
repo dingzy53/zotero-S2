@@ -39,8 +39,20 @@ export function normalizeArxiv(id: string): string {
   return id
     .trim()
     .replace(/^arxiv:\s*/i, "")
+    .replace(/\s*\[[^\]]*\]$/, "")
+    .trim()
     .replace(/v\d+$/i, "")
     .toLowerCase();
+}
+
+export function arxivFromURL(input: string): string | undefined {
+  const match =
+    /^(?:https?:\/\/)?(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html|e-print)\/([^\s?#]+)/i.exec(
+      input,
+    );
+  if (!match) return;
+  const id = normalizeArxiv(match[1].replace(/\/$/, "").replace(/\.pdf$/i, ""));
+  return ARXIV_NEW_RE.test(id) || ARXIV_OLD_RE.test(id) ? id : undefined;
 }
 
 export function normalizeTitle(title: string): string {
@@ -83,12 +95,8 @@ export function parseIdentifier(raw: string): ParsedId {
       }
     }
   }
-  const arxivURL =
-    /arxiv\.org\/(?:abs|pdf)\/([^\s?#]+?)(?:\.pdf)?(?:[?#]|$)/i.exec(input);
-  if (arxivURL) {
-    const arxiv = normalizeArxiv(arxivURL[1]);
-    return { arxiv, s2Query: `ARXIV:${arxiv}` };
-  }
+  const fromURL = arxivFromURL(input);
+  if (fromURL) return { arxiv: fromURL, s2Query: `ARXIV:${fromURL}` };
   if (/^https?:\/\//i.test(input) && !/doi\.org\//i.test(input)) {
     return { s2Query: `URL:${input}` };
   }
@@ -97,8 +105,8 @@ export function parseIdentifier(raw: string): ParsedId {
     const doi = normalizeDOI(doiMatch[1]);
     return { doi, s2Query: `DOI:${doi}` };
   }
-  if (ARXIV_NEW_RE.test(input) || ARXIV_OLD_RE.test(input)) {
-    const arxiv = normalizeArxiv(input);
+  const arxiv = normalizeArxiv(input);
+  if (ARXIV_NEW_RE.test(arxiv) || ARXIV_OLD_RE.test(arxiv)) {
     return { arxiv, s2Query: `ARXIV:${arxiv}` };
   }
   if (S2_SHA_RE.test(input)) {

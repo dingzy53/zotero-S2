@@ -220,6 +220,14 @@ describe("parseIdentifier", function () {
     ["https://arxiv.org/abs/1706.03762v2", "ARXIV:1706.03762"],
     ["https://arxiv.org/pdf/1706.03762.pdf", "ARXIV:1706.03762"],
     ["1706.03762", "ARXIV:1706.03762"],
+    ["arXiv:2401.00001v2 [cs.LG]", "ARXIV:2401.00001"],
+    ["2401.00001 [cs.LG]", "ARXIV:2401.00001"],
+    ["https://arxiv.org/html/2401.00001v3#S1", "ARXIV:2401.00001"],
+    ["https://arxiv.org/e-print/hep-th/9901001v1?x=1", "ARXIV:hep-th/9901001"],
+    [
+      "https://notarxiv.org/abs/2401.00001",
+      "URL:https://notarxiv.org/abs/2401.00001",
+    ],
     ["CorpusId:13756489", "CorpusId:13756489"],
     [
       "204E3073870FAE3D05BCBC2F6A8E263D9B72E776",
