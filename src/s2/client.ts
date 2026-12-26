@@ -74,22 +74,29 @@ export function backoffDelay(
   attempt: number,
   retryAfterHeader: string | null,
   random: () => number = Math.random,
+  now: () => number = Date.now,
 ): number {
-  let delay =
-    Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** attempt) + random() * JITTER_MS;
-  const retryAfter = parseRetryAfter(retryAfterHeader);
+  let delay = Math.min(
+    MAX_DELAY_MS,
+    BASE_DELAY_MS * 2 ** attempt + random() * JITTER_MS,
+  );
+  const retryAfter = parseRetryAfter(retryAfterHeader, now);
   if (retryAfter !== null && retryAfter > delay) {
     delay = Math.min(retryAfter, MAX_DELAY_MS);
   }
   return delay;
 }
 
-function parseRetryAfter(value: string | null): number | null {
+function parseRetryAfter(
+  value: string | null,
+  now: () => number,
+): number | null {
+  value = value?.trim() || null;
   if (!value) return null;
   const seconds = Number(value);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
   const date = Date.parse(value);
-  return Number.isNaN(date) ? null : Math.max(0, date - Date.now());
+  return Number.isNaN(date) ? null : Math.max(0, date - now());
 }
 
 function encodeId(id: string): string {
@@ -223,7 +230,7 @@ export class S2Client {
         );
       }
       const retryAfterHeader = res?.header("Retry-After") ?? null;
-      const retryAfter = parseRetryAfter(retryAfterHeader);
+      const retryAfter = parseRetryAfter(retryAfterHeader, this.now);
       // Waiting longer would stall this call and, via pause(), every other one
       if (retryAfter !== null && retryAfter > MAX_DELAY_MS) {
         const why =
@@ -234,7 +241,12 @@ export class S2Client {
           attempt + 1,
         );
       }
-      const delay = backoffDelay(attempt, retryAfterHeader, this.random);
+      const delay = backoffDelay(
+        attempt,
+        retryAfterHeader,
+        this.random,
+        this.now,
+      );
       // A 429 is about the key, not this request: hold every caller back
       if (res?.status === 429) this.limiter.pause(delay);
       lastStatus = status;

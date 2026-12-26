@@ -145,6 +145,20 @@ describe("backoffDelay", function () {
     );
   });
 
+  it("resolves HTTP dates against the supplied clock and caps jitter", async function () {
+    const { s2, limiter } = client([
+      async () =>
+        response(429, {}, { "Retry-After": new Date(1_007_000).toUTCString() }),
+      async () => response(200, {}),
+    ]);
+    await s2.searchPapers(newStats(), { query: "x" });
+    assert.deepEqual(limiter.pauses, [7000]);
+    assert.equal(
+      backoffDelay(7, "  ", () => 0.999),
+      60_000,
+    );
+  });
+
   it("honors a larger Retry-After", function () {
     assert.equal(
       backoffDelay(0, "5", () => 0),
