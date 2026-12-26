@@ -152,7 +152,7 @@ export async function addTagsAndNote(
     await item.saveTx();
   }
   if (note) {
-    const html = note.startsWith("<") ? note : `<p>${escapeHTML(note)}</p>`;
+    const html = noteHTML(note);
     // Keep repeated calls idempotent: don't add the same note twice
     const exists = item
       .getNotes()
@@ -167,10 +167,17 @@ export async function addTagsAndNote(
   }
 }
 
+/** A scientific inequality such as <0.05 is text, not a markup delimiter. */
+export function noteHTML(note: string): string {
+  const markup =
+    /^\s*<(?:p|div|ul|ol|li|h[1-6]|blockquote|pre|table|span|strong|em|b|i|a|code|br)(?:\s+[^<>]*)?\/?>/i;
+  return markup.test(note) ? note : `<p>${escapeHTML(note)}</p>`;
+}
+
 function escapeHTML(s: string): string {
   return s
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/\n/g, "<br/>");
+    .replace(/\r\n?|\n/g, "<br/>");
 }

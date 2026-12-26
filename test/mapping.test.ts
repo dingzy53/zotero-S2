@@ -1,3 +1,4 @@
+import { noteHTML } from "../src/zotero/importer";
 import { assert } from "chai";
 import {
   classifyItemType,
@@ -297,5 +298,16 @@ describe("identifier merging", function () {
       { doi: "10.1234/old" },
     );
     assert.equal(paper.externalIds?.DOI, "10.1234/new");
+  });
+});
+
+describe("notes", function () {
+  it("preserves supported rich text and escapes plain-text inequalities", function () {
+    assert.equal(
+      noteHTML("<0.05 & >0.001\r\n<2020"),
+      "<p>&lt;0.05 &amp; &gt;0.001<br/>&lt;2020</p>",
+    );
+    assert.equal(noteHTML("<p class='a'>value</p>"), "<p class='a'>value</p>");
+    assert.equal(noteHTML("<p-value"), "<p>&lt;p-value</p>");
   });
 });
