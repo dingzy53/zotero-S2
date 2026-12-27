@@ -6,7 +6,7 @@ import { S2Client } from "../src/s2/client";
 import { RateLimiter } from "../src/s2/rateLimiter";
 import { S2Paper, newStats } from "../src/s2/types";
 import { resolveCollection } from "../src/zotero/collections";
-import { findExisting } from "../src/zotero/dedupe";
+import { describeItem, findExisting } from "../src/zotero/dedupe";
 import { createItem } from "../src/zotero/importer";
 import { MAX_PDF_BYTES, pdfDeps, writeTempPDF } from "../src/zotero/pdf";
 import { getEntries } from "../src/log/activity";
@@ -595,6 +595,17 @@ describe("zotero_find_in_library", function () {
     }
   });
 
+  it("keeps editors separate from personal and institutional authors", function () {
+    const book = new Zotero.Item("book");
+    book.setCreators([
+      { firstName: "Book", lastName: "Editor", creatorType: "editor" },
+      { name: "Example Group", creatorType: "author" },
+    ]);
+    const record = describeItem(book);
+    assert.deepEqual(record.authors, ["Example Group"]);
+    assert.deepEqual(record.editors, ["Book Editor"]);
+  });
+
   it("finds items by DOI without calling S2", async function () {
     const calls: string[] = [];
     const res = await runTool(
@@ -889,6 +900,23 @@ describe("fields override on recommendations and author papers", function () {
     assert.equal(authorRaw.papers[0].paperId, ATTENTION.paperId);
     assert.property(authorRaw.papers[0], "externalIds");
     assert.match(calls[2], /\/author\/40348417\/papers\?.*fields=title/);
+  });
+
+  it("adds requested citation contexts to a custom field list once", async function () {
+    const calls: string[] = [];
+    await runTool(
+      "s2_get_citations",
+      {
+        paper_id: ATTENTION.paperId,
+        fields: "title,intents",
+        include_contexts: true,
+      },
+      calls,
+    );
+    assert.include(
+      decodeURIComponent(calls[0]),
+      "fields=title,intents,contexts,isInfluential",
+    );
   });
 
   it("drops the open-access disclaimer from raw papers", async function () {

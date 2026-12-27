@@ -145,16 +145,23 @@ export function itemCollectionKeys(item: Zotero.Item): string[] {
 }
 
 export function describeItem(item: Zotero.Item) {
-  const creators = item.getCreators();
+  const creators = item.getCreatorsJSON();
+  const names = (role: string) =>
+    creators
+      .filter((c) => c.creatorType === role)
+      .slice(0, 8)
+      .map(
+        (c) => c.name || [c.firstName, c.lastName].filter(Boolean).join(" "),
+      );
+  const editors = names("editor");
   return {
     key: item.key,
     libraryID: item.libraryID,
     itemType: Zotero.ItemTypes.getName(item.itemTypeID),
     title: item.getField("title") as string,
     year: itemYear(item),
-    authors: creators
-      .slice(0, 8)
-      .map((c) => [c.firstName, c.lastName].filter(Boolean).join(" ")),
+    authors: names("author"),
+    ...(editors.length && { editors }),
     doi: itemDOI(item),
     arxiv: itemArxiv(item),
     s2PaperId: itemS2Id(item),

@@ -256,6 +256,10 @@ describe("mergeExtra", function () {
       "CorpusID: 1\nfoo\nS2 Paper ID: abc",
     );
     assert.equal(mergeExtra("", ["A: 1"]), "A: 1");
+    assert.equal(
+      mergeExtra("DOI", ["DOI: 10.1/first", "doi: 10.1/other"]),
+      "DOI\nDOI: 10.1/first",
+    );
   });
 });
 

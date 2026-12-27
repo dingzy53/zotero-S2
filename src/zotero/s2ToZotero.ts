@@ -1,6 +1,6 @@
 import { decodeEntities } from "../utils/text";
 import { S2Paper } from "../s2/types";
-import { EXTRA_CORPUS_ID, EXTRA_S2_ID } from "./identifiers";
+import { EXTRA_CORPUS_ID, EXTRA_S2_ID, extraLines } from "./identifiers";
 
 export interface MappedCreator {
   firstName: string;
@@ -197,15 +197,13 @@ export function s2ToZotero(p: S2Paper): MappedItem {
 
 /** Appends lines whose key is not already present in Extra. */
 export function mergeExtra(existing: string, lines: string[]): string {
-  const present = new Set(
-    existing
-      .split(/\r?\n/)
-      .map((l) => l.split(":")[0].trim().toLowerCase())
-      .filter(Boolean),
-  );
-  const add = lines.filter(
-    (l) => !present.has(l.split(":")[0].trim().toLowerCase()),
-  );
+  const present = new Set(extraLines(existing).keys());
+  const add = lines.filter((line) => {
+    const key = line.split(":", 1)[0].trim().toLowerCase();
+    if (present.has(key)) return false;
+    present.add(key);
+    return true;
+  });
   if (!add.length) return existing;
   return [existing.trim(), ...add].filter(Boolean).join("\n");
 }

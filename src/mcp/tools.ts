@@ -395,11 +395,17 @@ export const TOOLS: ToolDef[] = [
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
     async handler(args, ctx) {
-      const fields =
-        args.fields ||
-        (args.include_contexts
-          ? `${SEARCH_FIELDS},contexts,intents,isInfluential`
-          : SEARCH_FIELDS);
+      const requested: string = args.fields || SEARCH_FIELDS;
+      const fields = args.include_contexts
+        ? [
+            ...new Set([
+              ...requested.split(",").map((s) => s.trim()),
+              "contexts",
+              "intents",
+              "isInfluential",
+            ]),
+          ].join(",")
+        : requested;
       const res = await ctx.s2.paperRelations(
         ctx.stats,
         kind,
