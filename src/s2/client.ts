@@ -143,9 +143,14 @@ export class S2Client {
   async request(
     url: string,
     stats: CallStats,
-    options: { method?: "GET" | "POST"; query?: Query; body?: unknown } = {},
+    options: {
+      method?: "GET" | "POST";
+      query?: Query;
+      body?: unknown;
+      testKey?: string;
+    } = {},
   ): Promise<any> {
-    const apiKey = this.opts.apiKey().trim();
+    const apiKey = (options.testKey ?? this.opts.apiKey()).trim();
     if (!apiKey) {
       throw new S2Error(
         "No Semantic Scholar API key set. Add one in Zotero → Settings → Zotero S2.",
@@ -263,6 +268,14 @@ export class S2Client {
   }
 
   // --- Graph API wrappers ---
+
+  /** Only this request uses the uncommitted preference, including retries. */
+  testKey(stats: CallStats, key: string) {
+    return this.request(`${GRAPH_BASE}/paper/search`, stats, {
+      query: { query: "test", limit: 1, fields: "paperId" },
+      testKey: key,
+    });
+  }
 
   searchPapers(stats: CallStats, query: Query) {
     return this.request(`${GRAPH_BASE}/paper/search`, stats, {

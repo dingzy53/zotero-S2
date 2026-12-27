@@ -179,6 +179,24 @@ describe("backoffDelay", function () {
 });
 
 describe("S2Client", function () {
+  it("tests an edited key without changing the saved key or bypassing the limiter", async function () {
+    const { s2, clock, seen } = client(
+      [async () => response(200, { data: [] })],
+      "saved",
+    );
+    await s2.testKey(newStats(clock.now() + 10_000), " edited ");
+    assert.equal(seen[0].headers["x-api-key"], "edited");
+    assert.equal(seen[0].timeoutMs, 10_000);
+    assert.instanceOf(
+      await s2.testKey(newStats(), " ").catch((e) => e),
+      S2Error,
+    );
+    await s2.searchPapers(newStats(), { query: "x" });
+    assert.lengthOf(seen, 2);
+    assert.equal(seen[1].headers["x-api-key"], "saved");
+    assert.isAtLeast(clock.now(), 1050);
+  });
+
   it("sends the API key header", async function () {
     const { s2, seen } = client([async () => response(200, { data: [] })]);
     await s2.searchPapers(newStats(), { query: "x" });

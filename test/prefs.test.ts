@@ -97,6 +97,12 @@ describe("settings pane", function () {
     assert.include(help, "Bearer");
     assert.include(help, "token");
 
+    const clear = doc.getElementById(id("clear-history")) as any;
+    const originalLabel = clear.label;
+    clear.doCommand();
+    clear.doCommand();
+    await waitFor(() => clear.label === originalLabel, "restored label");
+
     const savedKey = Zotero.Prefs.get(`${prefix}apiKey`, true);
     const keyInput = doc.getElementById(id("apikey")) as HTMLInputElement;
     Zotero.Prefs.set(`${prefix}apiKey`, "", true);
