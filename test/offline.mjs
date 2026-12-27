@@ -8,6 +8,7 @@ import { build } from "esbuild";
 import Mocha from "mocha";
 
 const suites = [
+  "bridgeCommand",
   "gui.export",
   "gui.model",
   "mapping",

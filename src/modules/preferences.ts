@@ -12,7 +12,7 @@ import { newStats } from "../s2/types";
 import { errorMessage } from "../mcp/errors";
 import { openSearchWindow } from "../gui/searchWindow";
 import { clearHistory } from "../gui/state";
-import { bridgeCommand } from "./bridge";
+import { bridgeCommand, shellArgument } from "./bridge";
 
 let paneID: string | undefined;
 
@@ -38,7 +38,7 @@ export function onPrefsLoad(win: Window) {
 
   const endpoint = () => `http://127.0.0.1:${serverPort()}${MCP_PATH}`;
   const command = () =>
-    `claude mcp add --transport http zotero-s2 ${endpoint()} --header "Authorization: Bearer ${getPref("mcpToken")}"`;
+    `claude mcp add --transport http zotero-s2 ${endpoint()} --header ${shellArgument(`Authorization: Bearer ${getPref("mcpToken")}`, Zotero.isWin)}`;
 
   const stdioCommand = () => bridgeCommand(getPref("mcpToken"), endpoint());
 

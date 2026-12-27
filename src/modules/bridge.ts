@@ -42,11 +42,22 @@ export async function installBridge(
   await IOUtils.writeUTF8(path, source, { tmpPath: `${path}.tmp` });
 }
 
+/** The pasted command runs in a POSIX shell or Windows PowerShell. */
+export function shellArgument(value: string, windows: boolean): string {
+  if (windows) return "'" + value.replace(/'/g, "''") + "'";
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
 /** `claude mcp add` for the bridge; the URL is given only when it isn't the default. */
 export function bridgeCommand(token: string, endpoint: string): string {
-  const env = [`-e ZOTERO_S2_TOKEN=${token}`];
+  const envArg = (value: string) =>
+    "-e " +
+    (/^[-A-Za-z0-9_.:=/+]+$/.test(value)
+      ? value
+      : shellArgument(value, Zotero.isWin));
+  const env = [envArg(`ZOTERO_S2_TOKEN=${token}`)];
   if (endpoint !== "http://127.0.0.1:23119/s2/mcp") {
-    env.push(`-e ZOTERO_S2_URL=${endpoint}`);
+    env.push(envArg(`ZOTERO_S2_URL=${endpoint}`));
   }
-  return `claude mcp add zotero-s2 ${env.join(" ")} -- node "${bridgePath()}"`;
+  return `claude mcp add zotero-s2 ${env.join(" ")} -- node ${shellArgument(bridgePath(), Zotero.isWin)}`;
 }
