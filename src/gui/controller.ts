@@ -28,6 +28,7 @@ import {
   pageRange,
   pagingFromResult,
   papersFromResult,
+  uniquePapers,
   planSearch,
 } from "./model";
 import { AddBar, AddHost, LibraryBadges, defaultTarget } from "./addBar";
@@ -80,7 +81,7 @@ export class SearchController implements ViewHost, AddHost {
     author: (id, name) => this.authorPapers(id, name),
   };
   readonly addBar: AddBar;
-  private badges = new LibraryBadges(() => this.refreshMarks());
+  private badges = new LibraryBadges((ids) => this.refreshMarks(ids));
   private outcomes = new Map<string, string>();
   private lastError: string | null = null;
 
@@ -184,6 +185,7 @@ export class SearchController implements ViewHost, AddHost {
 
   afterAdd() {
     this.badges.clear();
+    this.refreshMarks();
     this.checkBadges();
   }
 
@@ -197,9 +199,10 @@ export class SearchController implements ViewHost, AddHost {
     if (current) this.badges.check(this.addBar.libraryID, current.papers);
   }
 
-  private refreshMarks() {
-    this.view.refresh();
-    this.renderDetail();
+  private refreshMarks(ids?: string[]) {
+    this.view.refresh(ids);
+    if (!ids || (this.focused && ids.includes(this.focused)))
+      this.renderDetail();
   }
 
   private showInZotero(p: S2Paper) {
@@ -452,7 +455,9 @@ export class SearchController implements ViewHost, AddHost {
     );
     const current = this.current;
     if ((opts.page || opts.append) && current) {
-      current.papers = opts.append ? [...current.papers, ...papers] : papers;
+      current.papers = uniquePapers(
+        opts.append ? [...current.papers, ...papers] : papers,
+      );
       current.authors = authors;
       current.paging = paging;
       if (!opts.append) {
@@ -464,7 +469,7 @@ export class SearchController implements ViewHost, AddHost {
         label: opts.label ?? "",
         request,
         paging,
-        papers,
+        papers: uniquePapers(papers),
         authors,
         selection: new Set(),
         focused: null,

@@ -148,6 +148,13 @@ describe("search window: searching", function () {
     assert.equal(ctl.selection.size, 2);
     assert.equal(r[1].getAttribute("aria-selected"), "false");
     assert.match(doc.getElementById("s2-status")!.textContent!, /2 selected/);
+    doc.getElementById("s2-results")!.dispatchEvent(
+      new (doc.defaultView as any).KeyboardEvent("keydown", {
+        key: "A",
+        ctrlKey: true,
+      }),
+    );
+    assert.equal(ctl.selection.size, 3);
   });
 
   it("looks up a typed DOI instead of searching", async function () {
@@ -251,6 +258,13 @@ describe("search window: searching", function () {
       checked[0].closest(".s2-card")!.getAttribute("data-id"),
       FIXTURES[0].paperId,
     );
+    const action = doc.querySelector(
+      ".s2-card .s2-actions button",
+    ) as HTMLButtonElement;
+    action.focus();
+    ctl.view.refresh();
+    assert.strictEqual(doc.activeElement, action);
+
     // Ticking a second card adds to the same selection
     const other = doc.querySelectorAll<HTMLInputElement>(".s2-card-check")[1];
     other.click();

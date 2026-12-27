@@ -22,6 +22,7 @@ interface Card {
   badge: HTMLElement;
   outcome: HTMLElement;
   actions: HTMLElement;
+  hasItem: boolean;
   paper: S2Paper;
 }
 
@@ -111,7 +112,8 @@ export class ResultsCards implements ResultsView {
       text: getString("gui-in-library"),
     });
     const outcome = el(doc, "span", { class: "s2-outcome" });
-    const actions = el(doc, "div");
+    const key = this.host.inLibrary(p);
+    const actions = actionButtons(doc, p, this.actions, key);
     const node = el(
       doc,
       "article",
@@ -128,11 +130,13 @@ export class ResultsCards implements ResultsView {
         ]),
       ],
     );
-    return { node, box, badge, outcome, actions, paper: p };
+    return { node, box, badge, outcome, actions, hasItem: !!key, paper: p };
   }
 
-  refresh() {
-    for (const [id, card] of this.cards) {
+  refresh(ids: Iterable<string> = this.cards.keys()) {
+    for (const id of ids) {
+      const card = this.cards.get(id);
+      if (!card) continue;
       const selected = this.host.selection.has(id);
       card.box.checked = selected;
       card.node.setAttribute("aria-selected", String(selected));
@@ -141,7 +145,9 @@ export class ResultsCards implements ResultsView {
       const outcome = this.host.outcome(card.paper);
       card.outcome.hidden = !outcome;
       card.outcome.textContent = outcome ?? "";
-      // Rebuilt so "Show in Zotero" follows the in-library state
+      // Other actions retain focus across selection and badge updates.
+      if (card.hasItem === !!key) continue;
+      card.hasItem = !!key;
       card.actions.replaceWith(
         (card.actions = actionButtons(
           this.host.doc,

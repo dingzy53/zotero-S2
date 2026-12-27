@@ -51,7 +51,7 @@ export class LibraryBadges {
   private cache = new Map<string, string | null>();
   private run = 0;
 
-  constructor(private onUpdate: () => void) {}
+  constructor(private onUpdate: (ids: string[]) => void) {}
 
   get(libraryID: number, p: S2Paper): string | null | undefined {
     return this.cache.get(`${libraryID}:${p.paperId}`);
@@ -72,7 +72,8 @@ export class LibraryBadges {
       (p) => !this.cache.has(`${libraryID}:${p.paperId}`),
     );
     for (let i = 0; i < todo.length; i += 25) {
-      for (const p of todo.slice(i, i + 25)) {
+      const batch = todo.slice(i, i + 25);
+      for (const p of batch) {
         let key: string | null = null;
         try {
           key = (await findExisting(libraryID, idsFromPaper(p)))?.key ?? null;
@@ -82,7 +83,7 @@ export class LibraryBadges {
         if (run !== this.run) return;
         this.cache.set(`${libraryID}:${p.paperId}`, key);
       }
-      this.onUpdate();
+      this.onUpdate(batch.map((p) => p.paperId));
       await Zotero.Promise.delay(0);
       if (run !== this.run) return;
     }

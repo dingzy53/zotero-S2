@@ -24,6 +24,7 @@ export class ResultsTable implements ResultsView {
   private rows = new Map<string, { tr: HTMLTableRowElement; paper: S2Paper }>();
   private sortKey: SortKey | null = null;
   private sortDesc = false;
+  private ids: string[] = [];
   private anchor: string | null = null;
   private source: readonly S2Paper[] = [];
   private readonly onKey = (e: KeyboardEvent) => this.keydown(e);
@@ -42,8 +43,10 @@ export class ResultsTable implements ResultsView {
 
   render(papers: readonly S2Paper[]) {
     const doc = this.host.doc;
+    if (this.source !== papers) this.anchor = null;
     this.source = papers;
     this.papers = sortPapers(papers, this.sortKey, this.sortDesc);
+    this.ids = this.papers.map((p) => p.paperId);
     this.rows.clear();
 
     const head = el(doc, "tr");
@@ -98,8 +101,11 @@ export class ResultsTable implements ResultsView {
     this.refresh();
   }
 
-  refresh() {
-    for (const [id, { tr, paper }] of this.rows) {
+  refresh(ids: Iterable<string> = this.rows.keys()) {
+    for (const id of ids) {
+      const row = this.rows.get(id);
+      if (!row) continue;
+      const { tr, paper } = row;
       tr.setAttribute("aria-selected", String(this.host.selection.has(id)));
       const badge = tr.firstElementChild as HTMLElement;
       const key = this.host.inLibrary(paper);
@@ -141,7 +147,7 @@ export class ResultsTable implements ResultsView {
   }
 
   private selectRange(from: string, to: string, keep: boolean) {
-    const ids = this.papers.map((p) => p.paperId);
+    const ids = this.ids;
     const a = ids.indexOf(from);
     const b = ids.indexOf(to);
     if (a < 0 || b < 0) return;
@@ -152,15 +158,15 @@ export class ResultsTable implements ResultsView {
 
   private keydown(e: KeyboardEvent) {
     if (!this.papers.length) return;
-    const ids = this.papers.map((p) => p.paperId);
-    if ((e.ctrlKey || e.metaKey) && e.key === "a") {
+    const ids = this.ids;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
       e.preventDefault();
       ids.forEach((id) => this.host.selection.add(id));
       this.changed();
       return;
     }
     if (e.key === "Enter" && this.host.focused) {
-      const p = this.papers.find((x) => x.paperId === this.host.focused);
+      const p = this.rows.get(this.host.focused)?.paper;
       if (p) this.host.onOpen(p);
       return;
     }

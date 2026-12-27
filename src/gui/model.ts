@@ -362,6 +362,16 @@ export function papersFromResult(tool: string, value: any): S2Paper[] {
   return (value.papers ?? []).filter(usable);
 }
 
+/** Preserve the first occurrence, including selected rows from earlier pages. */
+export function uniquePapers(papers: readonly S2Paper[]): S2Paper[] {
+  const seen = new Set<string>();
+  return papers.filter(({ paperId }) => {
+    if (seen.has(paperId)) return false;
+    seen.add(paperId);
+    return true;
+  });
+}
+
 /** Paging state for a tool's result. */
 export function pagingFromResult(
   tool: string,
