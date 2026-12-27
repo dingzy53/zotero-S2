@@ -106,6 +106,37 @@ describe("MCP legacy era", function () {
     assert.equal(r.json.result.protocolVersion, "2025-11-25");
   });
 
+  it("distinguishes responses from malformed requests", async function () {
+    const base = { jsonrpc: "2.0", id: 0 };
+    for (const data of [
+      base,
+      { ...base, method: 42 },
+      { ...base, method: "" },
+    ]) {
+      const r = await call(post(data));
+      assert.equal(r.status, 400);
+      assert.equal(r.json.id, 0);
+      assert.equal(r.json.error.code, ERR.INVALID_REQUEST);
+    }
+    for (const reply of [
+      { result: {} },
+      { error: { code: -1, message: "failure" } },
+    ]) {
+      assert.equal((await call(post({ ...base, ...reply }))).status, 202);
+    }
+  });
+
+  it("requires object params even for methods with no arguments", async function () {
+    for (const params of [[], 0, null, "bad"]) {
+      const r = await call(
+        post({ jsonrpc: "2.0", id: "a", method: "ping", params }),
+      );
+      assert.equal(r.status, 400);
+      assert.equal(r.json.id, "a");
+      assert.equal(r.json.error.code, ERR.INVALID_PARAMS);
+    }
+  });
+
   it("accepts notifications with 202", async function () {
     const [status, , body] = await handle(
       post({ jsonrpc: "2.0", method: "notifications/initialized" }),
