@@ -8,14 +8,39 @@ import {
 } from "../src/zotero/s2ToZotero";
 import type { S2Paper } from "../src/s2/types";
 import {
+  normalizeTitle,
   idsFromPaper,
   withInputIds,
   parseIdentifier,
 } from "../src/zotero/identifiers";
-import { compactSnippet } from "../src/s2/fields";
+import { decodeEntities } from "../src/utils/text";
+import { compactPaper, trimRawPaper, compactSnippet } from "../src/s2/fields";
 import { ARXIV_ONLY, ATTENTION, DEEP_LEARNING } from "./fixtures";
 
 describe("s2ToZotero", function () {
+  it("decodes metadata once and leaves the raw response and URLs alone", function () {
+    const raw = {
+      ...DEEP_LEARNING,
+      title: "A &amp; B",
+      abstract: "&#x1F4DA; &amp;lt;",
+      url: "https://example.org/?p=1&amp;q=2",
+      journal: { name: "A &amp; B" },
+      authors: [{ name: "A O&#8217;Brian", authorId: null }],
+    };
+    assert.equal(normalizeTitle(raw.title), normalizeTitle("A & B"));
+    const mapped = s2ToZotero(raw);
+    assert.equal(mapped.fields.publicationTitle, "A & B");
+    assert.equal(mapped.fields.abstractNote, "📚 &lt;");
+    assert.equal(mapped.creators[0].lastName, "O’Brian");
+    assert.equal(mapped.fields.url, raw.url);
+    assert.equal(compactPaper(raw)?.title, "A & B");
+    assert.equal(trimRawPaper(raw).title, "A &amp; B");
+    assert.equal(
+      decodeEntities("&#xD800; &#9999999; &unknown;"),
+      "&#xD800; &#9999999; &unknown;",
+    );
+  });
+
   it("maps a journal article", function () {
     const m = s2ToZotero(DEEP_LEARNING);
     assert.equal(m.itemType, "journalArticle");

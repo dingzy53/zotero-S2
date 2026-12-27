@@ -1,3 +1,4 @@
+import { decodeEntities } from "../utils/text";
 import { S2Paper } from "../s2/types";
 import { EXTRA_CORPUS_ID, EXTRA_S2_ID } from "./identifiers";
 
@@ -136,8 +137,8 @@ export function s2ToZotero(p: S2Paper): MappedItem {
     if (str) fields[key] = str;
   };
 
-  set("title", p.title);
-  set("abstractNote", p.abstract);
+  set("title", decodeEntities(p.title));
+  set("abstractNote", decodeEntities(p.abstract));
   set("date", p.publicationDate || p.year);
 
   const doi = p.externalIds?.DOI;
@@ -150,22 +151,22 @@ export function s2ToZotero(p: S2Paper): MappedItem {
 
   switch (itemType) {
     case "journalArticle":
-      set("publicationTitle", venue);
+      set("publicationTitle", decodeEntities(venue));
       if (!isArxivJournal) {
         set("volume", p.journal?.volume);
         set("pages", p.journal?.pages?.replace(/\s+/g, ""));
       }
       break;
     case "conferencePaper":
-      set("proceedingsTitle", venue);
-      set("conferenceName", p.publicationVenue?.name);
+      set("proceedingsTitle", decodeEntities(venue));
+      set("conferenceName", decodeEntities(p.publicationVenue?.name));
       set(
         "pages",
         isArxivJournal ? undefined : p.journal?.pages?.replace(/\s+/g, ""),
       );
       break;
     case "bookSection":
-      set("bookTitle", venue);
+      set("bookTitle", decodeEntities(venue));
       break;
     case "preprint":
       set("repository", "arXiv");
@@ -189,7 +190,7 @@ export function s2ToZotero(p: S2Paper): MappedItem {
     fields,
     creators: (p.authors ?? [])
       .filter((a) => a.name)
-      .map((a) => splitName(a.name)),
+      .map((a) => splitName(decodeEntities(a.name))),
     extra,
   };
 }

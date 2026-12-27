@@ -1,3 +1,4 @@
+import { decodeEntities } from "../utils/text";
 import { normalizeArxiv } from "./identifiers";
 import { Semaphore } from "../s2/rateLimiter";
 import { S2Paper } from "../s2/types";
@@ -360,25 +361,6 @@ function describeRequestError(e: unknown): string {
 
 const BOT_CHECK =
   /not a (ro)?bot|just a moment|captcha|are you (a )?(human|robot)|verif(y|ying) (you|that)|access denied|attention required|security check|checking your browser/i;
-
-function fromCodePointSafe(raw: string, code: number): string {
-  return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
-    ? String.fromCodePoint(code)
-    : raw;
-}
-
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&#x([0-9a-f]+);/gi, (raw, hex) =>
-      fromCodePointSafe(raw, parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (raw, n) => fromCodePointSafe(raw, Number(n)))
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
-}
 
 /**
  * Zotero found no PDF and no request failed, so the site answered with a web

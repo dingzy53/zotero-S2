@@ -17,6 +17,26 @@ import {
 import { ATTENTION, ARXIV_ONLY, DEEP_LEARNING } from "./fixtures";
 
 describe("gui export", function () {
+  it("decodes display fields before applying format-specific quoting", function () {
+    const paper = {
+      ...DEEP_LEARNING,
+      title: "A &quot;title&quot;",
+      venue: "Research &amp; Methods",
+      abstract: "X&#8211;Y",
+      journal: { name: "Research &amp; Methods" },
+    };
+    for (const out of [
+      toRIS([paper]),
+      toCSV([paper]),
+      bibtexFromPaper(paper),
+    ]) {
+      assert.notInclude(out, "&amp;");
+      assert.notInclude(out, "&quot;");
+    }
+    assert.include(toCSV([paper]), '"A ""title"""');
+    assert.include(toRIS([paper]), "X–Y");
+  });
+
   it("writes RFC 4180 CSV", function () {
     const tricky = {
       ...ATTENTION,

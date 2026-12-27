@@ -1,3 +1,4 @@
+import { decodeEntities } from "../utils/text";
 import { config } from "../../package.json";
 import { FluentMessageId } from "../../typings/i10n";
 import { getPrefsPaneID } from "../modules/preferences";
@@ -634,7 +635,7 @@ export class SearchController implements ViewHost, AddHost {
   /** Citations, references or recommendations of a paper, as a new level. */
   related(p: S2Paper, kind: RelatedKind) {
     if (this.busy) return;
-    const title = p.title ?? p.paperId;
+    const title = decodeEntities(p.title) ?? p.paperId;
     const request: ToolRequest =
       kind === "recommendations"
         ? {

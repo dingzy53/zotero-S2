@@ -1,4 +1,5 @@
 /** Pure serializers for exporting search results. */
+import { decodeEntities } from "../utils/text";
 import type { S2Paper } from "../s2/types";
 import { venueOf } from "./model";
 
@@ -17,8 +18,11 @@ function csvField(value: unknown): string {
 }
 
 const CSV_COLUMNS: Array<[string, (p: S2Paper) => unknown]> = [
-  ["Title", (p) => p.title],
-  ["Authors", (p) => (p.authors ?? []).map((a) => a.name).join("; ")],
+  ["Title", (p) => decodeEntities(p.title)],
+  [
+    "Authors",
+    (p) => (p.authors ?? []).map((a) => decodeEntities(a.name)).join("; "),
+  ],
   ["Year", (p) => p.year],
   ["Venue", (p) => venueOf(p)],
   ["Publication date", (p) => p.publicationDate],
@@ -27,7 +31,7 @@ const CSV_COLUMNS: Array<[string, (p: S2Paper) => unknown]> = [
   ["S2 paper id", (p) => p.paperId],
   ["URL", (p) => p.url],
   ["Citations", (p) => p.citationCount],
-  ["Abstract", (p) => p.abstract],
+  ["Abstract", (p) => decodeEntities(p.abstract)],
 ];
 
 export function toCSV(papers: readonly S2Paper[]): string {
@@ -63,8 +67,8 @@ export function toRIS(papers: readonly S2Paper[]): string {
   for (const p of papers) {
     const type = risType(p);
     tag("TY", type);
-    tag("TI", p.title);
-    for (const a of p.authors ?? []) tag("AU", a.name);
+    tag("TI", decodeEntities(p.title));
+    for (const a of p.authors ?? []) tag("AU", decodeEntities(a.name));
     tag("PY", p.year);
     // RIS dates are YYYY/MM/DD
     tag("DA", p.publicationDate?.replace(/-/g, "/"));
@@ -74,7 +78,7 @@ export function toRIS(papers: readonly S2Paper[]): string {
     tag("DO", p.externalIds?.DOI);
     tag("UR", p.url);
     if (p.externalIds?.ArXiv) tag("N1", `arXiv: ${p.externalIds.ArXiv}`);
-    tag("AB", p.abstract);
+    tag("AB", decodeEntities(p.abstract));
     out.push("ER  - ", "");
   }
   return out.join("\r\n");
@@ -400,8 +404,8 @@ function keyPart(s: string | undefined | null): string {
 
 /** A citation key in S2's style: last name, year, first title word. */
 function citeKey(p: S2Paper): string {
-  const last = p.authors?.[0]?.name?.trim().split(/\s+/).pop();
-  const word = (p.title ?? "")
+  const last = decodeEntities(p.authors?.[0]?.name)?.trim().split(/\s+/).pop();
+  const word = (decodeEntities(p.title) ?? "")
     .split(/\s+/)
     .map(keyPart)
     .find((w) => w);
@@ -421,8 +425,11 @@ export function bibtexFromPaper(p: S2Paper): string {
   else if (p.journal?.name || p.publicationVenue?.type === "journal")
     type = "article";
   const fields: Array<[string, unknown]> = [
-    ["author", (p.authors ?? []).map((a) => a.name).join(" and ")],
-    ["title", p.title],
+    [
+      "author",
+      (p.authors ?? []).map((a) => decodeEntities(a.name)).join(" and "),
+    ],
+    ["title", decodeEntities(p.title)],
   ];
   const arxivVolume = p.journal?.volume
     ? ARXIV_VOLUME.exec(p.journal.volume.trim())?.[1]?.trim()
@@ -430,7 +437,7 @@ export function bibtexFromPaper(p: S2Paper): string {
   if (type === "inproceedings") fields.push(["booktitle", venue]);
   if (type === "article") {
     fields.push(
-      ["journal", p.journal?.name || venue],
+      ["journal", decodeEntities(p.journal?.name) || venue],
       ["volume", arxivVolume ? undefined : p.journal?.volume],
       ["pages", p.journal?.pages?.trim()],
     );

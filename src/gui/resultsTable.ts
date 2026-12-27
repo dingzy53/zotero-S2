@@ -1,3 +1,4 @@
+import { decodeEntities } from "../utils/text";
 import type { S2Paper } from "../s2/types";
 import { getString } from "../utils/locale";
 import { el } from "./dom";
@@ -65,9 +66,10 @@ export class ResultsTable implements ResultsView {
     const body = el(doc, "tbody");
     for (const p of this.papers) {
       const pdf = pdfUrl(p);
+      const title = decodeEntities(p.title) ?? "";
       const tr = el(doc, "tr", { "data-id": p.paperId }, [
         el(doc, "td", { class: "s2-col-badge s2-badge" }),
-        el(doc, "td", { class: "s2-col-title", text: p.title ?? "" }),
+        el(doc, "td", { class: "s2-col-title", text: title }),
         el(doc, "td", { class: "s2-col-authors", text: authorLine(p) }),
         el(doc, "td", { class: "s2-col-year", text: String(p.year ?? "") }),
         el(doc, "td", { class: "s2-col-venue", text: venueOf(p) }),
@@ -81,7 +83,7 @@ export class ResultsTable implements ResultsView {
           title: pdf ? getString("gui-pdf-yes", "title") : undefined,
         }),
       ]);
-      tr.children[1].setAttribute("title", p.title ?? "");
+      tr.children[1].setAttribute("title", title);
       tr.addEventListener("mousedown", (e) => this.click(p, e as MouseEvent));
       tr.addEventListener("dblclick", () => this.host.onOpen(p));
       this.rows.set(p.paperId, { tr, paper: p });

@@ -1,3 +1,4 @@
+import { decodeEntities } from "../utils/text";
 import { S2Paper, S2SnippetMatch } from "./types";
 
 /** Enough to choose papers and file them. Kept small: agents pay per token. */
@@ -57,17 +58,17 @@ export function compactPaper(p: S2Paper | null) {
   if (!p) return null;
   return {
     paperId: p.paperId,
-    title: p.title,
+    title: decodeEntities(p.title),
     year: p.year ?? undefined,
-    venue: p.venue || p.journal?.name || undefined,
-    authors: shortAuthors(p.authors?.map((a) => a.name) ?? []),
+    venue: decodeEntities(p.venue || p.journal?.name || undefined),
+    authors: shortAuthors(p.authors?.map((a) => decodeEntities(a.name)) ?? []),
     doi: p.externalIds?.DOI,
     arxiv: p.externalIds?.ArXiv,
     citationCount: p.citationCount,
     publicationTypes: p.publicationTypes ?? undefined,
     openAccessPdf: p.openAccessPdf?.url || undefined,
-    abstract: p.abstract ?? undefined,
-    tldr: p.tldr?.text,
+    abstract: decodeEntities(p.abstract) ?? undefined,
+    tldr: decodeEntities(p.tldr?.text),
   };
 }
 
@@ -91,13 +92,15 @@ export function compactSnippet(row: S2SnippetMatch) {
   const corpusId = row.paper?.corpusId;
   return {
     score: row.score,
-    text: row.snippet?.text,
+    text: decodeEntities(row.snippet?.text),
     section: row.snippet?.section || undefined,
     kind: row.snippet?.snippetKind,
     paper: {
       id: corpusId ? `CorpusId:${corpusId}` : undefined,
-      title: row.paper?.title,
-      authors: shortAuthors(row.paper?.authors ?? []),
+      title: decodeEntities(row.paper?.title),
+      authors: shortAuthors(
+        row.paper?.authors?.map((a) => decodeEntities(a)) ?? [],
+      ),
     },
   };
 }

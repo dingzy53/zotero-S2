@@ -1,9 +1,11 @@
+import { decodeEntities } from "../utils/text";
 import type { S2Paper } from "../s2/types";
 import { getString } from "../utils/locale";
 import {
   PaperActions,
   actionButtons,
   authorsList,
+  cleanAbstract,
   link,
   metaLine,
   s2Link,
@@ -82,15 +84,16 @@ export class ResultsCards implements ResultsView {
       this.refresh();
       this.host.onSelectionChange();
     });
-    const title = link(doc, p.title ?? "", s2Link(p));
+    const title = link(doc, decodeEntities(p.title) ?? "", s2Link(p));
     title.classList.add("s2-card-title");
 
+    const summary = p.abstract && cleanAbstract(p.abstract);
     const abstract = el(doc, "p", {
       class: p.abstract ? "s2-abstract s2-clamp" : "s2-abstract s2-muted",
-      text: p.abstract || getString("gui-no-abstract"),
+      text: summary || getString("gui-no-abstract"),
     });
     const toggle =
-      p.abstract && p.abstract.length > 280
+      summary && summary.length > 280
         ? el(doc, "button", {
             class: "s2-more-toggle",
             text: getString("gui-abstract-more"),

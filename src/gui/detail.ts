@@ -1,3 +1,4 @@
+import { decodeEntities } from "../utils/text";
 import type { S2Paper } from "../s2/types";
 import { getString } from "../utils/locale";
 import { el } from "./dom";
@@ -105,25 +106,27 @@ export function authorsList(
     "div",
     { class: "s2-authors" },
     authors.flatMap((a, i) => {
+      const label = decodeEntities(a.name);
       const sep = i < authors.length - 1 ? ", " : "";
-      if (!a.authorId || !actions.author) return [`${a.name}${sep}`];
+      if (!a.authorId || !actions.author) return [`${label}${sep}`];
       // No href: a click lists the author's papers here, not in a browser
       const name = el(doc, "a", {
         class: "s2-link",
-        text: a.name,
-        title: getString("gui-author-papers", { args: { name: a.name } }),
+        text: label,
+        title: getString("gui-author-papers", { args: { name: label } }),
       });
       name.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        actions.author!(a.authorId!, a.name);
+        actions.author!(a.authorId!, label);
       });
       return [name, sep];
     }),
   );
 }
 
-function cleanAbstract(text: string): string {
+export function cleanAbstract(text: string): string {
+  text = decodeEntities(text);
   const stripped = text.replace(/^abstract(?::|\s)+/i, "").trim();
   return stripped || text;
 }
@@ -151,7 +154,10 @@ export function renderDetail(
     p.fieldsOfStudy?.length ? p.fieldsOfStudy.join(", ") : "",
   ].filter(Boolean);
   const parts: Array<Node | null | undefined | false | ""> = [
-    el(doc, "h2", { class: "s2-detail-title", text: p.title ?? "" }),
+    el(doc, "h2", {
+      class: "s2-detail-title",
+      text: decodeEntities(p.title) ?? "",
+    }),
     authorsList(doc, p, actions),
     el(doc, "div", { class: "s2-meta", text: metaLine(p) }),
     facts.length > 0 &&

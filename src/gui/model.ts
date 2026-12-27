@@ -2,6 +2,7 @@
  * Pure search-window logic: form state → tool calls, filter validation,
  * identifier detection and paging. No Zotero globals, so it's unit-tested.
  */
+import { decodeEntities } from "../utils/text";
 import { GUI_FIELDS } from "../s2/fields";
 import type { S2Paper } from "../s2/types";
 import { S2_PREFIXES, parseIdentifier } from "../zotero/identifiers";
@@ -399,19 +400,27 @@ export interface S2AuthorRow {
 }
 
 export function authorsFromResult(value: any): S2AuthorRow[] {
-  return (value?.authors ?? []).filter((a: any) => a?.authorId);
+  return (value?.authors ?? [])
+    .filter((a: any) => a?.authorId)
+    .map((a: S2AuthorRow) => ({
+      ...a,
+      name: decodeEntities(a.name),
+      ...(a.affiliations && {
+        affiliations: a.affiliations.map((s) => decodeEntities(s)),
+      }),
+    }));
 }
 
 // --- display helpers ---
 
 export function authorLine(p: S2Paper, max = 3): string {
-  const names = (p.authors ?? []).map((a) => a.name);
+  const names = (p.authors ?? []).map((a) => decodeEntities(a.name));
   if (names.length <= max) return names.join(", ");
   return `${names.slice(0, max).join(", ")} et al.`;
 }
 
 export function venueOf(p: S2Paper): string {
-  return p.venue || p.journal?.name || "";
+  return decodeEntities(p.venue || p.journal?.name || "");
 }
 
 export function pdfUrl(p: S2Paper): string | undefined {
@@ -430,9 +439,9 @@ export function sortPapers(
   const value = (p: S2Paper): string | number | undefined => {
     switch (key) {
       case "title":
-        return p.title?.toLowerCase();
+        return decodeEntities(p.title)?.toLowerCase();
       case "authors":
-        return p.authors?.[0]?.name.toLowerCase();
+        return decodeEntities(p.authors?.[0]?.name)?.toLowerCase();
       case "year":
         return p.year ?? undefined;
       case "venue":

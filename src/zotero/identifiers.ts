@@ -1,3 +1,4 @@
+import { decodeEntities } from "../utils/text";
 import { S2Paper } from "../s2/types";
 
 /** Identifiers we can match against a Zotero library. */
@@ -77,7 +78,7 @@ export function arxivFromURL(input: string): string | undefined {
 }
 
 export function normalizeTitle(title: string): string {
-  return title
+  return decodeEntities(title)
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
