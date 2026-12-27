@@ -32,6 +32,12 @@ jobs:
       # The stdio bridge is plain Node: no Zotero needed
       - run: npm run test:bridge
       - run: npm run test:offline
+      - name: Validate generated citations with Biber
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends biber
+          biber --version
+          npm run test:bibtex
 
   build:
     runs-on: ubuntu-latest
@@ -66,4 +72,4 @@ jobs:
             "https://www.zotero.org/download/client/dl?channel=release&platform=linux-x86_64&version=$ZOTERO_VERSION"
           tar -xf "$RUNNER_TEMP/zotero.tar.xz" -C "$RUNNER_TEMP"
           echo "ZOTERO_PLUGIN_ZOTERO_BIN_PATH=$RUNNER_TEMP/Zotero_linux-x86_64/zotero" >> "$GITHUB_ENV"
-      - run: npm test
+      - run: npx zotero-plugin test --no-watch --exit-on-finish
