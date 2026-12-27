@@ -332,6 +332,53 @@ describe("gui export", function () {
     assert.include(text, "doi = {10.1038/nature14539}");
   });
 
+  it("disambiguates original and synthesized keys without taking existing suffixes", function () {
+    const raw = (key: string) => ({
+      id: key,
+      paper: { citationStyles: { bibtex: `@book{${key}, title={Book}}` } },
+    });
+    const many = Array.from({ length: 27 }, () => raw("lecun2015deep"));
+    const { text } = joinBibtex(
+      [
+        raw("LeCun2015Deep"),
+        { id: DEEP_LEARNING.paperId, paper: null },
+        raw("LeCun2015Deepa"),
+        ...many,
+      ],
+      [DEEP_LEARNING],
+    );
+    assert.include(text, "@article{LeCun2015Deepb,");
+    assert.include(text, "@book{lecun2015deepaa,");
+    const keys = Array.from(text.matchAll(/^@\w+\{([^,]+),/gm), (m) =>
+      m[1].toLowerCase(),
+    );
+    assert.equal(new Set(keys).size, 30);
+  });
+
+  it("quotes literal backslashes, decoded text and book chapters", function () {
+    const book = {
+      paperId: "chapter",
+      title: "A &amp; B\\",
+      venue: "Vol. 1",
+      publicationTypes: ["Book"],
+    };
+    const bib = bibtexFromPaper(book);
+    assert.match(bib, /^@book\{/);
+    assert.include(bib, "title = {A \\& B\\textbackslash{}}");
+    const chapter = bibtexFromPaper({
+      ...book,
+      publicationTypes: ["BookSection"],
+    });
+    assert.match(chapter, /^@incollection\{/);
+    assert.include(chapter, "booktitle = {Vol. 1}");
+    assert.equal(
+      normalizeBibtexEntry(
+        "@book{x, title={X &amp; Y}, doi={10.1234/a&amp;b}}",
+      ),
+      "@book{x, title={X \\& Y}, doi={10.1234/a&amp;b}}",
+    );
+  });
+
   it("builds BibTeX from metadata when S2 has none", function () {
     const deep = bibtexFromPaper(DEEP_LEARNING);
     assert.equal(

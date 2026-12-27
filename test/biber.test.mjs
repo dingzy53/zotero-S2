@@ -145,8 +145,19 @@ describe("bibtex datamodel validation", () => {
       const built = [DEEP_LEARNING, ATTENTION, ARXIV_ONLY]
         .map((p) => bibtexFromPaper(p))
         .join("\n\n");
+      const collisions = joinBibtex(
+        [
+          { id: "x", paper: null },
+          { id: "y", paper: null },
+        ],
+        ["x", "y"].map((paperId) => ({
+          ...DEEP_LEARNING,
+          paperId,
+          title: "Collision &amp; literal \\",
+        })),
+      ).text;
       const bibPath = join(dir, "generated.bib");
-      await writeFile(bibPath, `${text}\n${built}\n`, "utf8");
+      await writeFile(bibPath, `${text}\n${built}\n${collisions}`, "utf8");
 
       const res = spawnSync(
         "biber",
