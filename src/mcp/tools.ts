@@ -1225,17 +1225,35 @@ export const TOOLS: ToolDef[] = [
           });
           continue;
         }
-        // Before the fields: they are checked against the item's type
-        const retyped = args.fix_item_type ? fixItemType(item, paper) : null;
-        const changed = applyMapped(item, s2ToZotero(paper), !args.overwrite);
-        if (changed.length || retyped) await item.saveTx();
-        results.push({
-          itemKey: item.key,
-          matched: true,
-          paperId: paper.paperId,
-          changed,
-          ...(retyped && { itemType: retyped }),
-        });
+        results.push(
+          await libraryWrites.run(async () => {
+            if (Date.now() >= ctx.deadline) {
+              return {
+                itemKey: item.key,
+                matched: true,
+                paperId: paper.paperId,
+                error: OUT_OF_TIME,
+              };
+            }
+            // Retype first so field validity reflects the destination type.
+            const retyped = args.fix_item_type
+              ? fixItemType(item, paper)
+              : null;
+            const changed = applyMapped(
+              item,
+              s2ToZotero(paper),
+              !args.overwrite,
+            );
+            if (changed.length || retyped) await item.saveTx();
+            return {
+              itemKey: item.key,
+              matched: true,
+              paperId: paper.paperId,
+              changed,
+              ...(retyped && { itemType: retyped }),
+            };
+          }),
+        );
       }
       return { results };
     },

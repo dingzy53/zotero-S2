@@ -694,6 +694,36 @@ describe("zotero_enrich_items", function () {
     );
   });
 
+  it("serializes concurrent overwrites and keeps the DOI on a book", async function () {
+    const item = new Zotero.Item("book");
+    item.setField("title", DEEP_LEARNING.title!);
+    await item.saveTx();
+    try {
+      const enrich = () =>
+        runTool("zotero_enrich_items", {
+          item_keys: [item.key],
+          overwrite: true,
+        });
+      const both = await Promise.all([enrich(), enrich()]);
+      assert.equal(
+        both.filter((res) => res.results[0].changed.includes("creators"))
+          .length,
+        1,
+      );
+      const doi = DEEP_LEARNING.externalIds!.DOI!;
+      const stored = Zotero.ItemFields.isValidForType(
+        Zotero.ItemFields.getID("DOI") as number,
+        item.itemTypeID,
+      )
+        ? item.getField("DOI")
+        : item.getField("extra");
+      assert.include(String(stored), doi);
+      assert.deepEqual((await enrich()).results[0].changed, []);
+    } finally {
+      await item.eraseTx();
+    }
+  });
+
   it("fixes a wrong item type only when asked, and only on evidence", async function () {
     const ieee: S2Paper = {
       paperId: "f".repeat(40),

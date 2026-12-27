@@ -19,8 +19,12 @@ export function applyMapped(
   onlyEmpty: boolean,
 ): string[] {
   const changed: string[] = [];
+  const lines = [...mapped.extra];
   for (const [field, value] of Object.entries(mapped.fields)) {
-    if (!isValidField(item.itemTypeID, field)) continue;
+    if (!isValidField(item.itemTypeID, field)) {
+      if (field === "DOI") lines.unshift(`DOI: ${value}`);
+      continue;
+    }
     const current = item.getField(field) as string;
     if (onlyEmpty && current) continue;
     if (current === value) continue;
@@ -28,11 +32,22 @@ export function applyMapped(
     changed.push(field);
   }
   if (mapped.creators.length && (!onlyEmpty || !item.numCreators())) {
-    item.setCreators(mapped.creators);
-    changed.push("creators");
+    const current = item.getCreatorsJSON();
+    if (
+      current.length !== mapped.creators.length ||
+      mapped.creators.some(
+        (incoming, i) =>
+          current[i].creatorType !== incoming.creatorType ||
+          current[i].firstName !== incoming.firstName ||
+          current[i].lastName !== incoming.lastName,
+      )
+    ) {
+      item.setCreators(mapped.creators);
+      changed.push("creators");
+    }
   }
   const extra = item.getField("extra") as string;
-  const merged = mergeExtra(extra, mapped.extra);
+  const merged = mergeExtra(extra, lines);
   if (merged !== extra) {
     item.setField("extra", merged);
     changed.push("extra");
@@ -50,9 +65,6 @@ async function createFromS2(
   mapped.fields.libraryCatalog = "Semantic Scholar";
   const item = new Zotero.Item(mapped.itemType as any);
   item.libraryID = libraryID;
-  if (!isValidField(item.itemTypeID, "DOI") && mapped.fields.DOI) {
-    mapped.extra.unshift(`DOI: ${mapped.fields.DOI}`);
-  }
   applyMapped(item, mapped, false);
   if (collectionID) item.setCollections([collectionID]);
   await item.saveTx();
