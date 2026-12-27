@@ -8,6 +8,7 @@ import { S2Paper, newStats } from "../src/s2/types";
 import { resolveCollection } from "../src/zotero/collections";
 import { describeItem, findExisting } from "../src/zotero/dedupe";
 import { createItem } from "../src/zotero/importer";
+import type { DownloadOptions, UrlResolver } from "../src/zotero/apis";
 import { MAX_PDF_BYTES, pdfDeps, writeTempPDF } from "../src/zotero/pdf";
 import { getEntries } from "../src/log/activity";
 import { runTool as runToolLogged } from "../src/mcp/runTool";
@@ -1373,12 +1374,13 @@ describe("adding PDF files", function () {
     it("downloads a file the site sends with another content type", async function () {
       // Zotero's page handling skips it; the plain download then gets it
       api.downloadFirstAvailableFile = async (
-        resolvers: any[],
+        resolvers: UrlResolver[],
         path: string,
+        options: DownloadOptions,
       ) => {
         assert.isFunction(options.onBeforeRequest);
         assert.throws(
-          () => options.onBeforeRequest("http://localhost/"),
+          () => options.onBeforeRequest!("http://localhost/"),
           /public download URL/,
         );
         seen.push(...resolvers);
