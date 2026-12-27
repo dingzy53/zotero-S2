@@ -175,29 +175,63 @@ function tempPDFPath(): string {
   return PathUtils.join(PathUtils.tempDir, `zotero-s2-${hex}.pdf`);
 }
 
-/** Decodes base64 PDF bytes into a temp file, which the caller must remove. */
-export async function writeTempPDF(base64: string): Promise<string> {
+/** One MiB of encoded text is an integral number of base64 quartets. */
+const BASE64_CHUNK = 1024 * 1024;
+
+export async function decodePDF(base64: string): Promise<Uint8Array> {
   const b64 = base64.replace(/^data:[^,]*;base64,/i, "").replace(/\s+/g, "");
-  // Check the size before decoding, so an oversized upload costs no memory
   const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
-  if (Math.floor((b64.length * 3) / 4) - padding > MAX_PDF_BYTES) {
+  const size = Math.floor((b64.length * 3) / 4) - padding;
+  if (size > MAX_PDF_BYTES) {
     throw new ToolError(`content_base64 is larger than ${MAX_MB} MB`);
   }
-  let binary: string;
-  try {
-    binary = atob(b64);
-  } catch {
+  if (!b64) throw new ToolError("content_base64 is empty");
+  if (size < 0 || b64.indexOf("=") !== (padding ? b64.length - padding : -1)) {
     throw new ToolError("content_base64 is not valid base64");
   }
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  if (!bytes.length) throw new ToolError("content_base64 is empty");
-  if (!isPDFBytes(bytes)) {
-    throw new ToolError("content_base64 is not a PDF (no %PDF- header)");
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (let start = 0; start < b64.length; start += BASE64_CHUNK) {
+    if (start) await new Promise((resolve) => setTimeout(resolve, 0));
+    const part = b64.slice(start, start + BASE64_CHUNK);
+    try {
+      const native = (
+        Uint8Array as typeof Uint8Array & {
+          fromBase64?: (s: string) => Uint8Array;
+        }
+      ).fromBase64;
+      if (native) {
+        const chunk = native(part);
+        bytes.set(chunk, offset);
+        offset += chunk.length;
+      } else {
+        const binary = atob(part);
+        for (let i = 0; i < binary.length; i++)
+          bytes[offset++] = binary.charCodeAt(i);
+      }
+    } catch {
+      throw new ToolError("content_base64 is not valid base64");
+    }
+    if (start === 0 && !isPDFBytes(bytes)) {
+      throw new ToolError("content_base64 is not a PDF (no %PDF- header)");
+    }
   }
+  if (offset !== size)
+    throw new ToolError("content_base64 is not valid base64");
+  return bytes;
+}
+
+/** Creates an owned temp file. Successful callers remove it after import. */
+export async function writeTempPDF(base64: string): Promise<string> {
+  const bytes = await decodePDF(base64);
   const path = tempPDFPath();
-  await IOUtils.write(path, bytes);
-  return path;
+  try {
+    await IOUtils.write(path, bytes);
+    return path;
+  } catch (e) {
+    await IOUtils.remove(path, { ignoreAbsent: true }).catch(() => {});
+    throw e;
+  }
 }
 
 /** One import per parent at a time, so the duplicate check can't race. */

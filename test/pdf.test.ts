@@ -1,9 +1,38 @@
 import { assert } from "chai";
 import {
   checkDownloadURL,
+  decodePDF,
   baseNameFromURL,
   waitForDownload,
 } from "../src/zotero/pdf";
+
+describe("base64 PDF decoding", function () {
+  it("decodes data URIs and wraps across chunk boundaries", async function () {
+    const source = "%PDF-1.7\n" + "x".repeat(800_000) + "ÿ";
+    const encoded = btoa(source);
+    const bytes = await decodePDF(
+      "data:application/pdf;base64," +
+        encoded.slice(0, 33) +
+        "\r\n" +
+        encoded.slice(33),
+    );
+    assert.equal(bytes.length, source.length);
+    assert.equal(bytes[bytes.length - 1], 255);
+    assert.equal(bytes[786432], 120);
+  });
+
+  it("rejects padding between chunks and malformed or non-PDF data", async function () {
+    for (const content of [
+      "%",
+      "=",
+      btoa("not a PDF"),
+      btoa("%PDF-") + "YWJj",
+    ]) {
+      const result = await decodePDF(content).catch((e) => e);
+      assert.match(result.message, /not valid base64|not a PDF/);
+    }
+  });
+});
 
 describe("PDF deadlines", function () {
   it("returns pending without interrupting a late completion", async function () {
