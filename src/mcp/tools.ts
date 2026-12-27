@@ -47,6 +47,7 @@ import {
   writeTempPDF,
 } from "../zotero/pdf";
 import { classifyItemType, s2ToZotero } from "../zotero/s2ToZotero";
+import { saveEdit } from "../zotero/apis";
 import { libraryWrites } from "../zotero/writeLock";
 import { ToolError, errorMessage } from "./errors";
 import { NOT_AN_S2_ID, batchLookup, lookupItems } from "./lookup";
@@ -845,7 +846,7 @@ export const TOOLS: ToolDef[] = [
               row.existing = true;
               if (collectionID && !item.inCollection(collectionID)) {
                 item.addToCollection(collectionID);
-                await item.saveTx();
+                await saveEdit(item, "add-to-collection");
               }
             } else if (!paper) {
               const created = await createFromTranslator(
@@ -1014,7 +1015,15 @@ export const TOOLS: ToolDef[] = [
             const removed = removeFrom.filter((c) => item.inCollection(c.id));
             for (const c of added) item.addToCollection(c.id);
             for (const c of removed) item.removeFromCollection(c.id);
-            if (added.length || removed.length) await item.saveTx();
+            if (added.length || removed.length)
+              await saveEdit(
+                item,
+                !removed.length
+                  ? "add-to-collection"
+                  : added.length
+                    ? "move-to-collection"
+                    : "remove-from-collection",
+              );
             return {
               itemKey: item.key,
               added: added.map((c) => c.key),
@@ -1244,7 +1253,8 @@ export const TOOLS: ToolDef[] = [
               s2ToZotero(paper),
               !args.overwrite,
             );
-            if (changed.length || retyped) await item.saveTx();
+            if (changed.length || retyped)
+              await saveEdit(item, "edit-metadata");
             return {
               itemKey: item.key,
               matched: true,

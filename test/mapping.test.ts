@@ -1,3 +1,4 @@
+import { saveEdit } from "../src/zotero/apis";
 import { noteHTML } from "../src/zotero/importer";
 import { assert } from "chai";
 import {
@@ -16,6 +17,23 @@ import {
 import { decodeEntities } from "../src/utils/text";
 import { compactPaper, trimRawPaper, compactSnippet } from "../src/s2/fields";
 import { ARXIV_ONLY, ATTENTION, DEEP_LEARNING } from "./fixtures";
+
+describe("undo labels", function () {
+  it("stages a single affected item using a built-in Zotero action", async function () {
+    let received: unknown;
+    const item = {
+      saveTx: async (options: unknown) => {
+        received = options;
+        return true;
+      },
+    } as unknown as Zotero.Item;
+    await saveEdit(item, "add-to-collection");
+    assert.deepEqual(received, {
+      undoAction: "undo-action-add-to-collection",
+      undoActionArgs: { count: 1 },
+    });
+  });
+});
 
 describe("s2ToZotero", function () {
   it("decodes metadata once and leaves the raw response and URLs alone", function () {

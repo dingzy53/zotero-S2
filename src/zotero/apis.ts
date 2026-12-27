@@ -94,3 +94,21 @@ export function newFilePicker(): FilePicker {
   ) as { FilePicker: new () => FilePicker };
   return new FilePicker();
 }
+
+/** Zotero 10 records an edit at transaction commit only with an action label.
+ * A new item or attachment cannot be undone this way. */
+export function saveEdit(
+  item: Zotero.Item,
+  action:
+    | "add-tag"
+    | "edit-metadata"
+    | "add-to-collection"
+    | "remove-from-collection"
+    | "move-to-collection",
+) {
+  const options = {
+    undoAction: `undo-action-${action}`,
+    undoActionArgs: { count: 1 },
+  };
+  return item.saveTx(options as Parameters<Zotero.Item["saveTx"]>[0]);
+}

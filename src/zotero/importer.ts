@@ -1,3 +1,4 @@
+import { saveEdit } from "./apis";
 import { RateLimiter } from "../s2/rateLimiter";
 import { S2Paper } from "../s2/types";
 import { MappedItem, mergeExtra, s2ToZotero } from "./s2ToZotero";
@@ -160,8 +161,11 @@ export async function addTagsAndNote(
   note: string | undefined,
 ): Promise<void> {
   if (tags?.length) {
-    for (const tag of tags) item.addTag(tag);
-    await item.saveTx();
+    const missing = tags.filter((tag) => !item.hasTag(tag));
+    if (missing.length) {
+      for (const tag of missing) item.addTag(tag);
+      await saveEdit(item, "add-tag");
+    }
   }
   if (note) {
     const html = noteHTML(note);
