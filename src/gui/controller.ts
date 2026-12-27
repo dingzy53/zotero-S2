@@ -71,6 +71,7 @@ export class SearchController implements ViewHost, AddHost {
   /** False once the window closes; checked after every await. */
   alive = true;
   private generation = 0;
+  private exporting = false;
   viewKind: ViewKind = "table";
   private view!: ResultsView;
   private noSelection = new Set<string>();
@@ -205,14 +206,20 @@ export class SearchController implements ViewHost, AddHost {
       this.renderDetail();
   }
 
-  private showInZotero(p: S2Paper) {
+  private async showInZotero(p: S2Paper) {
     const key = this.inLibrary(p);
     if (!key) return;
     const item = Zotero.Items.getByLibraryAndKey(this.addBar.libraryID, key);
     if (!item) return;
     const win = Zotero.getMainWindow();
-    (Zotero.getActiveZoteroPane() as any)?.selectItem(item.id);
-    win?.focus();
+    if (!win || win.closed) return;
+    try {
+      await win.ZoteroPane.selectItem(item.id);
+      if (!win.closed) win.focus();
+    } catch (e) {
+      Zotero.logError(e as Error);
+      if (this.alive) this.showError(errorMessage(e));
+    }
   }
 
   onOpen(paper: S2Paper) {
@@ -426,13 +433,20 @@ export class SearchController implements ViewHost, AddHost {
       if (gen === this.generation && this.busy)
         this.setStatus(getString("gui-status-waiting"));
     }, WAITING_AFTER_MS);
-    const outcome = await callTool(request.tool, {
-      ...request.args,
-      ...opts.page,
-    });
+    let outcome;
+    try {
+      outcome = await callTool(request.tool, {
+        ...request.args,
+        ...opts.page,
+      });
+    } finally {
+      // Closing a window cancels its timers. A superseding search does not.
+      if (this.alive) {
+        this.win.clearTimeout(waiting);
+        if (gen === this.generation) this.setBusy(false);
+      }
+    }
     if (gen !== this.generation || !this.alive) return false;
-    this.win.clearTimeout(waiting);
-    this.setBusy(false);
     if (!outcome.ok) {
       this.showError(outcome.message);
       this.renderStatus();
@@ -586,6 +600,10 @@ export class SearchController implements ViewHost, AddHost {
   }
 
   async export(format: ExportFormat, copy = false) {
+    if (this.exporting || !this.alive) return;
+    this.exporting = true;
+    const button = this.$<HTMLButtonElement>("export");
+    button.disabled = true;
     try {
       await this.exportUnguarded(format, copy);
     } catch (e) {
@@ -594,6 +612,9 @@ export class SearchController implements ViewHost, AddHost {
       if (!this.alive) return;
       this.showHint(null);
       this.showError(errorMessage(e));
+    } finally {
+      this.exporting = false;
+      if (this.alive) button.disabled = false;
     }
   }
 

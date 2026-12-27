@@ -424,7 +424,12 @@ describe("search window: adding", function () {
     (doc.getElementById("s2-tags") as HTMLInputElement).value = "gui, s2";
     // No network in tests
     (doc.getElementById("s2-attach-pdf") as HTMLInputElement).checked = false;
-    await ctl.addBar.add();
+    const adding = ctl.addBar.add();
+    assert.isTrue(menu.disabled);
+    assert.isTrue(path.disabled);
+    await adding;
+    assert.isFalse(menu.disabled);
+    assert.isFalse(path.disabled);
 
     const hint = doc.getElementById("s2-hint")!.textContent!;
     assert.match(hint, new RegExp(`^${FIXTURES.length} added, 0 already`));
@@ -589,6 +594,27 @@ describe("search window: memory and export", function () {
     await waitFor(() => calls.length === 3 && !ctl.busy, "rerun");
     assert.equal(ctl.mode, "simple");
     assert.match(calls[2], /\/paper\/search\?.*query=first/);
+  });
+
+  it("allows only one export until serialization has finished", async function () {
+    const { doc, ctl } = await openWindow();
+    const button = doc.getElementById("s2-export") as HTMLButtonElement;
+    const original = ctl.exportText;
+    let attempts = 0;
+    // Return null so the test never touches the clipboard or opens a picker.
+    ctl.exportText = async () => {
+      attempts++;
+      return null;
+    };
+    try {
+      const first = ctl.export("bibtex");
+      assert.isTrue(button.disabled);
+      await Promise.all([first, ctl.export("bibtex")]);
+      assert.equal(attempts, 1);
+      assert.isFalse(button.disabled);
+    } finally {
+      ctl.exportText = original;
+    }
   });
 
   it("exports the selection as CSV and BibTeX", async function () {
