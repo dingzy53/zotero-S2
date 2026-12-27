@@ -74,28 +74,39 @@ export function backoffDelay(
   attempt: number,
   retryAfterHeader: string | null,
   random: () => number = Math.random,
+  now: () => number = Date.now,
 ): number {
-  let delay =
-    Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** attempt) + random() * JITTER_MS;
-  const retryAfter = parseRetryAfter(retryAfterHeader);
+  let delay = Math.min(
+    MAX_DELAY_MS,
+    BASE_DELAY_MS * 2 ** attempt + random() * JITTER_MS,
+  );
+  const retryAfter = parseRetryAfter(retryAfterHeader, now);
   if (retryAfter !== null && retryAfter > delay) {
     delay = Math.min(retryAfter, MAX_DELAY_MS);
   }
   return delay;
 }
 
-function parseRetryAfter(value: string | null): number | null {
+function parseRetryAfter(
+  value: string | null,
+  now: () => number,
+): number | null {
+  value = value?.trim() || null;
   if (!value) return null;
   const seconds = Number(value);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
   const date = Date.parse(value);
-  return Number.isNaN(date) ? null : Math.max(0, date - Date.now());
+  return Number.isNaN(date) ? null : Math.max(0, date - now());
 }
 
 function encodeId(id: string): string {
-  return encodeURIComponent(id.trim())
-    .replace(/%2F/gi, "/")
-    .replace(/%3A/gi, ":");
+  const raw = id.trim();
+  if (!raw || raw.split("/").some((part) => part === "." || part === "..")) {
+    throw new S2Error("Expected a valid paper identifier.", null, 0);
+  }
+  // Only DOI and legacy arXiv IDs have a slash in the Graph path itself.
+  const encoded = encodeURIComponent(raw).replace(/^([a-z]+)%3A/i, "$1:");
+  return /^(?:doi|arxiv):/i.test(raw) ? encoded.replace(/%2F/gi, "/") : encoded;
 }
 
 type Query = Record<string, string | number | boolean | undefined | null>;
@@ -132,9 +143,14 @@ export class S2Client {
   async request(
     url: string,
     stats: CallStats,
-    options: { method?: "GET" | "POST"; query?: Query; body?: unknown } = {},
+    options: {
+      method?: "GET" | "POST";
+      query?: Query;
+      body?: unknown;
+      testKey?: string;
+    } = {},
   ): Promise<any> {
-    const apiKey = this.opts.apiKey().trim();
+    const apiKey = (options.testKey ?? this.opts.apiKey()).trim();
     if (!apiKey) {
       throw new S2Error(
         "No Semantic Scholar API key set. Add one in Zotero → Settings → Zotero S2.",
@@ -194,11 +210,23 @@ export class S2Client {
       if (!ran) throw outOfTime(lastStatus, attempt);
       stats.s2Calls++;
 
-      if (res && res.status >= 200 && res.status < 300) return res.body;
+      const success = res && res.status >= 200 && res.status < 300;
+      if (success && res?.body !== null && typeof res?.body === "object") {
+        return res.body;
+      }
 
+      // A captive portal or intermediary can return HTML with status 200.
+      // Keep one retry inside the same limiter and deadline as other errors.
+      if (res && success && attempt > 0) {
+        throw new S2Error(
+          "Semantic Scholar returned an empty or non-JSON response. Try again later.",
+          res.status,
+          attempt + 1,
+        );
+      }
       const status = res?.status || null;
       const retriable =
-        !res || res.status === 0 || RETRY_STATUSES.has(res.status);
+        success || !res || res.status === 0 || RETRY_STATUSES.has(res.status);
       if (!retriable || attempt >= MAX_RETRIES) {
         throw new S2Error(
           describeFailure(status, res?.body, networkError, attempt + 1),
@@ -207,7 +235,7 @@ export class S2Client {
         );
       }
       const retryAfterHeader = res?.header("Retry-After") ?? null;
-      const retryAfter = parseRetryAfter(retryAfterHeader);
+      const retryAfter = parseRetryAfter(retryAfterHeader, this.now);
       // Waiting longer would stall this call and, via pause(), every other one
       if (retryAfter !== null && retryAfter > MAX_DELAY_MS) {
         const why =
@@ -218,7 +246,12 @@ export class S2Client {
           attempt + 1,
         );
       }
-      const delay = backoffDelay(attempt, retryAfterHeader, this.random);
+      const delay = backoffDelay(
+        attempt,
+        retryAfterHeader,
+        this.random,
+        this.now,
+      );
       // A 429 is about the key, not this request: hold every caller back
       if (res?.status === 429) this.limiter.pause(delay);
       lastStatus = status;
@@ -235,6 +268,14 @@ export class S2Client {
   }
 
   // --- Graph API wrappers ---
+
+  /** Only this request uses the uncommitted preference, including retries. */
+  testKey(stats: CallStats, key: string) {
+    return this.request(`${GRAPH_BASE}/paper/search`, stats, {
+      query: { query: "test", limit: 1, fields: "paperId" },
+      testKey: key,
+    });
+  }
 
   searchPapers(stats: CallStats, query: Query) {
     return this.request(`${GRAPH_BASE}/paper/search`, stats, {
@@ -277,11 +318,31 @@ export class S2Client {
     fields = FULL_FIELDS,
   ): Promise<Array<S2Paper | null>> {
     if (!ids.length) return [];
-    return this.request(`${GRAPH_BASE}/paper/batch`, stats, {
-      method: "POST",
-      query: { fields },
-      body: { ids: ids.map((id) => id.trim()) },
-    });
+    const rows: unknown = await this.request(
+      `${GRAPH_BASE}/paper/batch`,
+      stats,
+      {
+        method: "POST",
+        query: { fields },
+        body: { ids: ids.map((id) => id.trim()) },
+      },
+    );
+    if (
+      !Array.isArray(rows) ||
+      rows.length !== ids.length ||
+      rows.some(
+        (row) =>
+          row !== null &&
+          (typeof row !== "object" || typeof row.paperId !== "string"),
+      )
+    ) {
+      throw new S2Error(
+        "Semantic Scholar returned an incomplete paper batch. Try again later.",
+        200,
+        1,
+      );
+    }
+    return rows;
   }
 
   paperRelations(
@@ -320,7 +381,14 @@ export class S2Client {
     });
   }
 
-  authorPapers(stats: CallStats, authorId: string, query: Query) {
+  async authorPapers(stats: CallStats, authorId: string, query: Query) {
+    if (!/^\d+$/.test(authorId.trim())) {
+      throw new S2Error(
+        "Expected a numeric Semantic Scholar author ID.",
+        null,
+        0,
+      );
+    }
     return this.request(
       `${GRAPH_BASE}/author/${encodeId(authorId)}/papers`,
       stats,

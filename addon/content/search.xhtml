@@ -32,13 +32,10 @@
   <linkset>
     <html:link rel="localization" href="__addonRef__-search.ftl" />
   </linkset>
-  <keyset>
-    <key key="w" modifiers="accel" oncommand="window.close()" />
-  </keyset>
 
   <html:div id="s2-root">
     <html:header class="s2-toolbar">
-      <html:div class="s2-modes" role="tablist">
+      <html:div class="s2-modes" role="group" data-l10n-id="search-modes">
         <html:button data-mode="simple" data-l10n-id="search-mode-simple" />
         <html:button data-mode="advanced" data-l10n-id="search-mode-advanced" />
         <html:button data-mode="bulk" data-l10n-id="search-mode-bulk" />
@@ -53,6 +50,11 @@
         class="s2-primary"
         data-l10n-id="search-run"
       />
+      <html:button
+        id="s2-cancel"
+        hidden="hidden"
+        data-l10n-id="search-cancel"
+      />
       <button id="s2-export" type="menu" data-l10n-id="search-export">
         <menupopup id="s2-export-popup">
           <menuitem
@@ -65,7 +67,11 @@
           <menuitem data-format="csv" data-l10n-id="search-export-csv" />
         </menupopup>
       </button>
-      <html:div class="s2-modes s2-views" role="radiogroup">
+      <html:div
+        class="s2-modes s2-views"
+        role="group"
+        data-l10n-id="search-views"
+      >
         <html:button data-view="table" data-l10n-id="search-view-table" />
         <html:button data-view="cards" data-l10n-id="search-view-cards" />
       </html:div>
@@ -73,7 +79,10 @@
 
     <html:section id="s2-filters" hidden="hidden">
       <html:div class="s2-filter-row">
-        <html:label data-l10n-id="search-filter-year"></html:label>
+        <html:label
+          for="s2-year-from"
+          data-l10n-id="search-filter-year"
+        ></html:label>
         <html:input
           id="s2-year-from"
           class="s2-short"
@@ -87,7 +96,10 @@
           inputmode="numeric"
           data-l10n-id="search-filter-to"
         />
-        <html:label data-l10n-id="search-filter-date"></html:label>
+        <html:label
+          for="s2-date-from"
+          data-l10n-id="search-filter-date"
+        ></html:label>
         <html:input
           id="s2-date-from"
           class="s2-date"
@@ -99,7 +111,10 @@
           class="s2-date"
           data-l10n-id="search-filter-date-to"
         />
-        <html:label data-l10n-id="search-filter-citations"></html:label>
+        <html:label
+          for="s2-min-citations"
+          data-l10n-id="search-filter-citations"
+        ></html:label>
         <html:input
           id="s2-min-citations"
           class="s2-short"
@@ -142,6 +157,7 @@
             />
           </menupopup>
         </menulist>
+        <html:span id="s2-filter-count" class="s2-muted"></html:span>
         <html:button id="s2-filters-reset" data-l10n-id="search-filter-reset" />
       </html:div>
       <html:details class="s2-bulk-only" id="s2-syntax">
@@ -180,17 +196,28 @@
         </html:p>
       </html:details>
       <html:details>
-        <html:summary data-l10n-id="search-filter-fields"></html:summary>
+        <html:summary
+          ><html:span data-l10n-id="search-filter-fields"></html:span
+          ><html:span id="s2-fields-of-study-count"></html:span
+        ></html:summary>
         <html:div id="s2-fields-of-study" class="s2-check-grid"></html:div>
       </html:details>
       <html:details>
-        <html:summary data-l10n-id="search-filter-types"></html:summary>
+        <html:summary
+          ><html:span data-l10n-id="search-filter-types"></html:span
+          ><html:span id="s2-publication-types-count"></html:span
+        ></html:summary>
         <html:div id="s2-publication-types" class="s2-check-grid"></html:div>
       </html:details>
     </html:section>
 
-    <html:div id="s2-hint" class="s2-hint" hidden="hidden"></html:div>
-    <html:div id="s2-banner" class="s2-banner" hidden="hidden">
+    <html:div
+      id="s2-hint"
+      role="status"
+      class="s2-hint"
+      hidden="hidden"
+    ></html:div>
+    <html:div id="s2-banner" role="alert" class="s2-banner" hidden="hidden">
       <html:span id="s2-banner-text"></html:span>
       <html:button
         id="s2-open-settings"
@@ -220,11 +247,11 @@
     </html:main>
 
     <html:footer id="s2-addbar" class="s2-addbar">
-      <html:label data-l10n-id="search-add-to"></html:label>
-      <menulist id="s2-library">
+      <html:label for="s2-library" data-l10n-id="search-add-to"></html:label>
+      <menulist id="s2-library" data-l10n-id="search-library">
         <menupopup />
       </menulist>
-      <menulist id="s2-collection">
+      <menulist id="s2-collection" data-l10n-id="search-collection">
         <menupopup />
       </menulist>
       <html:input
@@ -233,7 +260,7 @@
         data-l10n-id="search-new-collection"
       />
       <html:input id="s2-tags" data-l10n-id="search-tags" />
-      <menulist id="s2-metadata">
+      <menulist id="s2-metadata" data-l10n-id="search-metadata">
         <menupopup>
           <menuitem value="s2" data-l10n-id="search-metadata-s2" />
           <menuitem
@@ -252,7 +279,7 @@
     </html:footer>
 
     <html:footer class="s2-statusbar">
-      <html:span id="s2-status"></html:span>
+      <html:span id="s2-status" role="status"></html:span>
       <html:span class="s2-spacer"></html:span>
       <html:button id="s2-prev" data-l10n-id="search-prev" />
       <html:button id="s2-next" data-l10n-id="search-next" />

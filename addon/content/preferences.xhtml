@@ -3,7 +3,7 @@
 </linkset>
 <vbox
   id="zotero-prefpane-__addonRef__"
-  onload="Zotero.__addonInstance__.hooks.onPrefsEvent('load', { window })"
+  onload="Zotero.__addonInstance__?.hooks.onPrefsEvent('load', { window })"
 >
   <groupbox>
     <label><html:h2 data-l10n-id="pref-title"></html:h2></label>
@@ -29,14 +29,20 @@
       ></html:input>
       <button id="zotero-prefpane-__addonRef__-test" data-l10n-id="pref-test" />
     </hbox>
-    <html:div id="zotero-prefpane-__addonRef__-test-result"></html:div>
+    <html:div
+      id="zotero-prefpane-__addonRef__-test-result"
+      role="status"
+    ></html:div>
     <html:p data-l10n-id="pref-apikey-help" style="opacity: 0.7"></html:p>
   </groupbox>
 
   <groupbox>
     <label><html:h2 data-l10n-id="pref-gui-title"></html:h2></label>
     <hbox align="center">
-      <html:label data-l10n-id="pref-gui-view"></html:label>
+      <html:label
+        for="zotero-prefpane-__addonRef__-view"
+        data-l10n-id="pref-gui-view"
+      ></html:label>
       <radiogroup
         id="zotero-prefpane-__addonRef__-view"
         orient="horizontal"
@@ -47,7 +53,10 @@
       </radiogroup>
     </hbox>
     <hbox align="center">
-      <html:label data-l10n-id="pref-gui-page-size"></html:label>
+      <html:label
+        for="zotero-prefpane-__addonRef__-page-size"
+        data-l10n-id="pref-gui-page-size"
+      ></html:label>
       <menulist id="zotero-prefpane-__addonRef__-page-size">
         <menupopup>
           <menuitem value="25" label="25" />
@@ -72,7 +81,10 @@
   <groupbox>
     <label><html:h2 data-l10n-id="pref-mcp-title"></html:h2></label>
     <hbox align="center">
-      <html:label data-l10n-id="pref-endpoint"></html:label>
+      <html:label
+        for="zotero-prefpane-__addonRef__-endpoint"
+        data-l10n-id="pref-endpoint"
+      ></html:label>
       <html:input
         type="text"
         readonly="true"
@@ -81,7 +93,10 @@
       ></html:input>
     </hbox>
     <hbox align="center">
-      <html:label data-l10n-id="pref-token"></html:label>
+      <html:label
+        for="zotero-prefpane-__addonRef__-token"
+        data-l10n-id="pref-token"
+      ></html:label>
       <html:input
         type="password"
         readonly="true"
@@ -98,7 +113,10 @@
       />
     </hbox>
     <hbox align="center">
-      <html:label data-l10n-id="pref-command"></html:label>
+      <html:label
+        for="zotero-prefpane-__addonRef__-command"
+        data-l10n-id="pref-command"
+      ></html:label>
       <html:input
         type="text"
         readonly="true"
@@ -112,7 +130,10 @@
     </hbox>
     <html:p data-l10n-id="pref-mcp-help" style="opacity: 0.7"></html:p>
     <hbox align="center">
-      <html:label data-l10n-id="pref-command-stdio"></html:label>
+      <html:label
+        for="zotero-prefpane-__addonRef__-command-stdio"
+        data-l10n-id="pref-command-stdio"
+      ></html:label>
       <html:input
         type="text"
         readonly="true"

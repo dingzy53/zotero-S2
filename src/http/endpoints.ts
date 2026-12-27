@@ -121,7 +121,8 @@ const ENDPOINTS: Record<string, unknown> = {
     const tool = TOOLS_BY_NAME.get(req.pathParams.name);
     if (!tool)
       return json(404, { error: `Unknown tool: ${req.pathParams.name}` });
-    const outcome = await runTool(tool, req.data ?? {}, s2, "rest");
+    const args = req.data === "" ? {} : (req.data ?? {});
+    const outcome = await runTool(tool, args, s2, "rest");
     return outcome.ok
       ? json(200, outcome.value)
       : json(400, { error: outcome.message });

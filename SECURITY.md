@@ -22,5 +22,6 @@ Only the latest release receives fixes.
 - Zotero's server accepts only loopback `Host` headers.
 - The plugin rejects any request with an `Origin` header (403) and requires a 256-bit bearer token, compared in constant time.
 - The token and API key are stored in plain text in Zotero's preferences, in your Zotero profile.
-- The optional stdio bridge (`zotero-s2-mcp.mjs`) reads the token from `ZOTERO_S2_TOKEN` and refuses to start unless its endpoint is an `http://` URL on a loopback host. The file it saves holds the tool list only.
+- The optional stdio bridge (`zotero-s2-mcp.mjs`) reads the token from `ZOTERO_S2_TOKEN` and refuses to start unless its endpoint is an `http://` URL on a loopback host. It refuses redirects. Its cache holds discovery, initialization and tool list results.
+- Use trusted PDF links. The plugin checks literal addresses exposed to the resolver and disables redirects on its own diagnostic request. Zotero controls DNS and some download redirects internally.
 - `zotero_add_pdf_file` reads only real `.pdf` files, and `include_attachments` returns the paths of attachment files. Anyone holding the token can therefore learn where the Zotero data directory is.

@@ -51,7 +51,7 @@ export class LibraryBadges {
   private cache = new Map<string, string | null>();
   private run = 0;
 
-  constructor(private onUpdate: () => void) {}
+  constructor(private onUpdate: (ids: string[]) => void) {}
 
   get(libraryID: number, p: S2Paper): string | null | undefined {
     return this.cache.get(`${libraryID}:${p.paperId}`);
@@ -72,7 +72,8 @@ export class LibraryBadges {
       (p) => !this.cache.has(`${libraryID}:${p.paperId}`),
     );
     for (let i = 0; i < todo.length; i += 25) {
-      for (const p of todo.slice(i, i + 25)) {
+      const batch = todo.slice(i, i + 25);
+      for (const p of batch) {
         let key: string | null = null;
         try {
           key = (await findExisting(libraryID, idsFromPaper(p)))?.key ?? null;
@@ -82,7 +83,7 @@ export class LibraryBadges {
         if (run !== this.run) return;
         this.cache.set(`${libraryID}:${p.paperId}`, key);
       }
-      this.onUpdate();
+      this.onUpdate(batch.map((p) => p.paperId));
       await Zotero.Promise.delay(0);
       if (run !== this.run) return;
     }
@@ -199,6 +200,9 @@ export class AddBar {
     const button = this.$<HTMLButtonElement>("add");
     button.textContent = getString("gui-add-button", { args: { count } });
     const tooMany = count > MAX_ADD;
+    for (const id of ["library", "collection", "new-collection"]) {
+      this.$<HTMLInputElement>(id).disabled = this.adding;
+    }
     button.disabled = this.adding || count === 0 || tooMany;
     this.$("add-hint").textContent = tooMany
       ? getString("gui-add-too-many", { args: { max: MAX_ADD } })
@@ -220,25 +224,29 @@ export class AddBar {
     this.host.showHint(
       getString("gui-adding", { args: { count: papers.length } }),
     );
-    const outcome = await callTool("zotero_add_papers", {
-      ids: papers.map((p) => p.paperId),
-      collection: target.create || target.collection || undefined,
-      create_collection: !!target.create,
-      attach_pdf: attachPdf,
-      tags: tags
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean),
-      metadata_source: metadata,
-      library_id: target.libraryID,
-    });
-    this.adding = false;
+    let outcome;
+    try {
+      outcome = await callTool("zotero_add_papers", {
+        ids: papers.map((p) => p.paperId),
+        collection: target.create || target.collection || undefined,
+        create_collection: !!target.create,
+        attach_pdf: attachPdf,
+        tags: tags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+        metadata_source: metadata,
+        library_id: target.libraryID,
+      });
+    } finally {
+      this.adding = false;
+      if (this.host.alive) this.render();
+    }
     // The add finished (items are saved) after the window closed
     if (!this.host.alive) return;
     if (!outcome.ok) {
       this.host.showHint(null);
       this.host.showError(outcome.message);
-      this.render();
       return;
     }
     const value = outcome.value as {
@@ -248,6 +256,7 @@ export class AddBar {
         existing: number;
         failed: number;
         pdfAttached: number;
+        pdfPending: number;
       };
       results: AddResultRow[];
     };
@@ -255,21 +264,25 @@ export class AddBar {
       this.host.setOutcome(row.id, describeOutcome(row));
     }
     const s = value.summary;
-    this.host.showHint(
-      getString("gui-add-summary", {
-        args: {
-          added: s.added,
-          existing: s.existing,
-          failed: s.failed,
-          pdfs: s.pdfAttached,
-        },
-      }),
-    );
-    if (value.collection?.created || target.create) {
+    const summary = getString("gui-add-summary", {
+      args: {
+        added: s.added,
+        existing: s.existing,
+        failed: s.failed,
+        pdfs: s.pdfAttached,
+      },
+    });
+    const pending = s.pdfPending
+      ? " · " + getString("gui-pdf-pending", { args: { count: s.pdfPending } })
+      : "";
+    this.host.showHint(summary + pending);
+    if (
+      this.libraryID === target.libraryID &&
+      (value.collection?.created || target.create)
+    ) {
       this.fillCollections(value.collection?.key ?? ROOT);
     }
     this.host.afterAdd();
-    this.render();
   }
 }
 

@@ -55,7 +55,10 @@ function stubZotero() {
                 instructions: "stub instructions",
               });
             case "tools/list":
-              return reply({ tools: stub.tools });
+              return reply({
+                tools: stub.tools,
+                ...(req.headers["mcp-method"] && { _meta: { server: "stub" } }),
+              });
             case "tools/call":
               return reply({
                 content: [{ type: "text", text: `ran ${msg.params.name}` }],
@@ -381,6 +384,62 @@ describe("stdio bridge", () => {
       assert.match(off.result.content[0].text, /switched off/);
     } finally {
       await wrong.stop();
+      await bridge.stop();
+      await zotero.close();
+    }
+  });
+
+  it("rejects whitespace and non-ASCII tokens before connecting", async () => {
+    for (const token of ["bad key", "bad\n", "møck"]) {
+      const invalid = startBridge(1, cachePath(), { ZOTERO_S2_TOKEN: token });
+      assert.equal(await invalid.exited, 1);
+      assert.match(invalid.stderr(), /ZOTERO_S2_TOKEN must be/);
+      assert.ok(!invalid.stderr().includes(token));
+    }
+  });
+
+  it("stops retrying a rejected token after an offline start", async () => {
+    const port = await freePort();
+    const zotero = stubZotero();
+    const bridge = startBridge(port, cachePath(), { ZOTERO_S2_TOKEN: "stale" });
+    try {
+      await bridge.request("tools/list");
+      await zotero.listen(port);
+      for (let i = 0; i < 100 && !zotero.seen.length; i++)
+        await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 170));
+      assert.equal(zotero.seen.length, 1);
+    } finally {
+      await bridge.stop();
+      await zotero.close();
+    }
+  });
+
+  it("mirrors a modern tools/list poll and keeps its server metadata", async () => {
+    const port = await freePort();
+    const zotero = stubZotero();
+    const path = cachePath();
+    const bridge = startBridge(port, path);
+    try {
+      await bridge.request("tools/list", {
+        _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" },
+      });
+      await zotero.listen(port);
+      await bridge.waitFor(
+        (m) => m.method === "notifications/tools/list_changed",
+      );
+      await bridge.stop();
+      assert.equal(zotero.seen[0].headers["mcp-method"], "tools/list");
+      assert.equal(
+        zotero.seen[0].headers["mcp-protocol-version"],
+        "2026-07-28",
+      );
+      assert.equal(
+        JSON.parse(await readFile(path, "utf8")).results["tools/list"]._meta
+          .server,
+        "stub",
+      );
+    } finally {
       await bridge.stop();
       await zotero.close();
     }

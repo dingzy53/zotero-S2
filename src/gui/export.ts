@@ -1,4 +1,5 @@
 /** Pure serializers for exporting search results. */
+import { decodeEntities } from "../utils/text";
 import type { S2Paper } from "../s2/types";
 import { venueOf } from "./model";
 
@@ -17,8 +18,11 @@ function csvField(value: unknown): string {
 }
 
 const CSV_COLUMNS: Array<[string, (p: S2Paper) => unknown]> = [
-  ["Title", (p) => p.title],
-  ["Authors", (p) => (p.authors ?? []).map((a) => a.name).join("; ")],
+  ["Title", (p) => decodeEntities(p.title)],
+  [
+    "Authors",
+    (p) => (p.authors ?? []).map((a) => decodeEntities(a.name)).join("; "),
+  ],
   ["Year", (p) => p.year],
   ["Venue", (p) => venueOf(p)],
   ["Publication date", (p) => p.publicationDate],
@@ -27,7 +31,7 @@ const CSV_COLUMNS: Array<[string, (p: S2Paper) => unknown]> = [
   ["S2 paper id", (p) => p.paperId],
   ["URL", (p) => p.url],
   ["Citations", (p) => p.citationCount],
-  ["Abstract", (p) => p.abstract],
+  ["Abstract", (p) => decodeEntities(p.abstract)],
 ];
 
 export function toCSV(papers: readonly S2Paper[]): string {
@@ -63,8 +67,8 @@ export function toRIS(papers: readonly S2Paper[]): string {
   for (const p of papers) {
     const type = risType(p);
     tag("TY", type);
-    tag("TI", p.title);
-    for (const a of p.authors ?? []) tag("AU", a.name);
+    tag("TI", decodeEntities(p.title));
+    for (const a of p.authors ?? []) tag("AU", decodeEntities(a.name));
     tag("PY", p.year);
     // RIS dates are YYYY/MM/DD
     tag("DA", p.publicationDate?.replace(/-/g, "/"));
@@ -74,19 +78,23 @@ export function toRIS(papers: readonly S2Paper[]): string {
     tag("DO", p.externalIds?.DOI);
     tag("UR", p.url);
     if (p.externalIds?.ArXiv) tag("N1", `arXiv: ${p.externalIds.ArXiv}`);
-    tag("AB", p.abstract);
+    tag("AB", decodeEntities(p.abstract));
     out.push("ER  - ", "");
   }
   return out.join("\r\n");
 }
 
 /** Brace-delimited BibTeX values: escape braces so a title can't end them. */
-function bibValue(s: string): string {
-  return oneLine(s).replace(/[{}]/g, (c) => `\\${c}`);
+function bibValue(s: string, identifier = false): string {
+  // A final backslash must never escape the field's closing brace.
+  return oneLine(s).replace(identifier ? /[\\{}]/g : /[\\{}&%#_$]/g, (c) =>
+    c === "\\" ? "\\textbackslash{}" : `\\${c}`,
+  );
 }
 
 function formatBibField(name: string, value: string): string {
-  return `  ${name} = {${bibValue(value)}}`;
+  const identifier = ["doi", "url", "eprint"].includes(name);
+  return `  ${name} = {${bibValue(value, identifier)}}`;
 }
 
 const ARXIV_VOLUME = /^abs\/(.+)$/;
@@ -352,6 +360,35 @@ function appendBibFields(
  */
 export function normalizeBibtexEntry(raw: string, paper?: S2Paper): string {
   let bib = raw.trim();
+  if (bib.includes("&")) {
+    // Keep TeX commands and identifiers intact. Only translate entity text
+    // inside descriptive fields, working backwards to preserve offsets.
+    for (const field of parseBibFields(bib).fields.reverse()) {
+      if (
+        ![
+          "title",
+          "journal",
+          "booktitle",
+          "author",
+          "editor",
+          "abstract",
+          "publisher",
+        ].includes(field.name)
+      )
+        continue;
+      const decoded = field.rawValue.replace(
+        /&(?:#(?:[xX][\da-fA-F]+|\d+)|[a-zA-Z]+);/g,
+        (match) => {
+          const text = decodeEntities(match);
+          if (text === match) return match;
+          if (text === '"') return '{"}';
+          return /\s/.test(text) ? " " : bibValue(text);
+        },
+      );
+      bib =
+        bib.slice(0, field.valueStart) + decoded + bib.slice(field.valueEnd);
+    }
+  }
   if (/^@article\s*\{/i.test(bib)) {
     const { fields } = parseBibFields(bib);
     const booktitle = fields.find((f) => f.name === "booktitle");
@@ -400,8 +437,8 @@ function keyPart(s: string | undefined | null): string {
 
 /** A citation key in S2's style: last name, year, first title word. */
 function citeKey(p: S2Paper): string {
-  const last = p.authors?.[0]?.name?.trim().split(/\s+/).pop();
-  const word = (p.title ?? "")
+  const last = decodeEntities(p.authors?.[0]?.name)?.trim().split(/\s+/).pop();
+  const word = (decodeEntities(p.title) ?? "")
     .split(/\s+/)
     .map(keyPart)
     .find((w) => w);
@@ -414,23 +451,29 @@ export function bibtexFromPaper(p: S2Paper): string {
   const types = p.publicationTypes ?? [];
   const venue = venueOf(p);
   let type = "misc";
-  if (types.includes("JournalArticle") && !types.includes("Conference"))
+  if (types.includes("BookSection")) type = "incollection";
+  else if (types.includes("Book")) type = "book";
+  else if (types.includes("JournalArticle") && !types.includes("Conference"))
     type = "article";
   else if (types.includes("Conference")) type = "inproceedings";
   else if (p.publicationVenue?.type === "conference") type = "inproceedings";
   else if (p.journal?.name || p.publicationVenue?.type === "journal")
     type = "article";
   const fields: Array<[string, unknown]> = [
-    ["author", (p.authors ?? []).map((a) => a.name).join(" and ")],
-    ["title", p.title],
+    [
+      "author",
+      (p.authors ?? []).map((a) => decodeEntities(a.name)).join(" and "),
+    ],
+    ["title", decodeEntities(p.title)],
   ];
   const arxivVolume = p.journal?.volume
     ? ARXIV_VOLUME.exec(p.journal.volume.trim())?.[1]?.trim()
     : undefined;
-  if (type === "inproceedings") fields.push(["booktitle", venue]);
+  if (type === "inproceedings" || type === "incollection")
+    fields.push(["booktitle", venue]);
   if (type === "article") {
     fields.push(
-      ["journal", p.journal?.name || venue],
+      ["journal", decodeEntities(p.journal?.name) || venue],
       ["volume", arxivVolume ? undefined : p.journal?.volume],
       ["pages", p.journal?.pages?.trim()],
     );
@@ -444,6 +487,35 @@ export function bibtexFromPaper(p: S2Paper): string {
     .map(([name, v]) => formatBibField(name, String(v)))
     .join(",\n");
   return `@${type}{${citeKey(p)}${body ? `,\n${body}` : ""}\n}`;
+}
+
+/** Keep each first key, including keys that already have a letter suffix. */
+function uniqueKeys(entries: string[]): string[] {
+  const header = /^(@\w+\s*[{(]\s*)([^\s,})]+)/;
+  const reserved = new Set(
+    entries.map((bib) => header.exec(bib)?.[2].toLowerCase()),
+  );
+  const counts = new Map<string, number>();
+  return entries.map((bib) =>
+    bib.replace(header, (match, prefix, key: string) => {
+      const base = key.toLowerCase();
+      let count = counts.get(base) ?? 0;
+      if (!count) {
+        counts.set(base, 1);
+        return match;
+      }
+      let suffix: string;
+      do {
+        suffix = "";
+        for (let n = count++; n > 0; n = Math.floor((n - 1) / 26)) {
+          suffix = String.fromCharCode(97 + ((n - 1) % 26)) + suffix;
+        }
+      } while (reserved.has(base + suffix));
+      counts.set(base, count);
+      reserved.add(base + suffix);
+      return prefix + key + suffix;
+    }),
+  );
 }
 
 /**
@@ -468,5 +540,8 @@ export function joinBibtex(
     else if (paper) entries.push(bibtexFromPaper(paper));
     else missing.push(row.id);
   }
-  return { text: entries.length ? entries.join("\n\n") + "\n" : "", missing };
+  return {
+    text: entries.length ? uniqueKeys(entries).join("\n\n") + "\n" : "",
+    missing,
+  };
 }

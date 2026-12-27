@@ -79,9 +79,13 @@ The bridge is a small script with no dependencies (it needs Node.js 18 or later)
 
 It reads the token from `ZOTERO_S2_TOKEN`, and the endpoint from `ZOTERO_S2_URL` if Zotero doesn't use the default port. It only talks to a loopback address (`127.0.0.1`, `localhost`, `[::1]`). Use either the HTTP command or the bridge, not both under the same name.
 
+Use a POSIX shell on Linux or macOS and PowerShell on Windows for the commands copied from Settings. If a macOS desktop client reports `ENOENT: node`, run `command -v node` in Terminal. Replace `node` after `--` in the client configuration with that absolute path. Restart the client after changing its token or executable.
+
 ## Search window
 
 Open **Tools → Search Semantic Scholar…** (or **Open search window** in settings). The window uses your API key and the same request queue as agents. It works even when the agent server is switched off.
+
+**Stop waiting** lets you start another search. A request already sent still counts against the shared limit. Its late result will be ignored. The window reports pending downloads separately from attached PDFs.
 
 **Modes**
 
@@ -117,6 +121,10 @@ Open **Tools → Search Semantic Scholar…** (or **Open search window** in sett
 | `zotero_add_pdf_file`                                                                   | Import a PDF the agent already has (an absolute path on this computer, or base64 bytes, up to 50 MB) onto an item or standalone                                                                                                       |
 | `zotero_enrich_items`                                                                   | Fill missing metadata on up to 25 existing items from S2; items without ids need an exact title (and no conflicting year). `fix_item_type` corrects a wrong item type, such as a conference paper saved as a journal article          |
 
+When a citation or reference request includes both `fields` and `include_contexts`, the response also includes the requested context fields. Item summaries list editors separately from authors.
+
+Zotero’s **Edit → Undo** can reverse edits to existing items, such as adding a tag, changing collection membership or enriching metadata. Each item save is separate. Creating items and attachments cannot be undone this way.
+
 Every call appears in the **Activity** table in settings, with its duration, number of S2 requests, retries and any error.
 
 ## REST interface
@@ -136,9 +144,9 @@ curl -s -X POST http://127.0.0.1:23119/s2/tools/zotero_add_papers \
 
 Semantic Scholar allows an API key 1 request per second. Every caller shares one queue that starts requests at least 1050 ms apart, so batch tools are much faster than many small calls. `s2_get_papers` takes up to 500 ids in a single request.
 
-Failed requests (429, 5xx and network errors) are retried up to 6 times with exponential backoff: 1 s, 2 s, 4 s … capped at 60 s, plus up to 500 ms of jitter. If the server sends `Retry-After`, the plugin waits that long instead, up to 60 s; if it asks for longer, the call fails at once with a message saying how long to wait. Retries go back through the same queue. A 429 pauses the whole queue, not just the request that received it.
+Failed requests (429, 5xx and network errors) are retried up to 6 times with exponential backoff: 1 s, 2 s, 4 s … with up to 500 ms of jitter and a total cap of 60 s per delay. If the server sends `Retry-After`, the plugin waits that long instead, up to 60 s; if it asks for longer, the call fails at once with a message saying how long to wait. Retries go back through the same queue. A 429 pauses the whole queue, not just the request that received it.
 
-Every tool call answers within about 50 seconds, because MCP clients stop waiting after a minute. If Semantic Scholar is still rate-limiting by then, the call fails with a message to try again. PDF downloads that are still running are reported as `"pending"` and finish in the background. `zotero_add_papers` marks the ids it didn't reach, and calling it again with them is safe.
+The S2 request budget is 50 seconds. A Zotero translator or library write already in progress can take longer. If Semantic Scholar is still rate-limiting by then, the call fails with a message to try again. PDF downloads that are still running are reported as `"pending"` and finish in the background. `zotero_add_papers` marks the ids it didn't reach, and calling it again with them is safe.
 
 ## Privacy and security
 
@@ -175,9 +183,21 @@ The plugin itself contacts nothing else, and it collects no telemetry. To report
 | A PDF download fails                       | The error says what the site answered. Many publishers (ACM, Cell, Wiley) refuse automated downloads with `403`, and some repositories (HAL) show a bot check. Try the article's landing page instead of the direct PDF link, or download the file yourself and use `zotero_add_pdf_file`. |
 | A fix is released but the tools look old   | Check which build is running: the settings pane and `GET /s2/tools` show the version and build time. Update under **Tools → Plugins**.                                                                                                                                                     |
 
+## Limitations
+
+- Relevance search stops at 1,000 results. Use Boolean search to page further. Each add, PDF lookup or enrichment request can cover up to 25 papers.
+- File and URL imports accept PDFs up to 50 MB. Check Zotero before retrying an import marked `pending`, especially a standalone import. Duplicate checks compare files on the same parent.
+- Use trusted PDF sources. The plugin checks the URL and each destination Zotero passes to its resolver hooks. DNS results and redirects inside Zotero’s final file download are outside those hooks.
+
 ## Development
 
 Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, tests and the release process.
+
+Run `npm run test:offline` for fixture tests and `npm run test:bridge` for the local bridge. With Biber installed, `npm run test:bibtex` validates the exported bibliography. The integration suite needs a separate Zotero 10 test profile.
+
+### Releasing
+
+Maintainers run `npm run release` from a clean, up-to-date `main`. Follow the [release checklist](CONTRIBUTING.md#releasing) to verify the new XPI and update manifest.
 
 ## License
 

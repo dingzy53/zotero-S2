@@ -15,6 +15,7 @@ export interface UrlResolver {
  */
 export interface DownloadOptions {
   enforceFileType?: boolean;
+  onBeforeRequest?: (url: string, noDelay?: boolean) => void;
   onRequestError?: (error: unknown) => boolean;
 }
 
@@ -23,7 +24,7 @@ interface AttachmentsAPI {
   addFileFromURLs(
     item: Zotero.Item,
     resolvers: Array<UrlResolver | string | (() => Promise<UrlResolver[]>)>,
-    options?: Pick<DownloadOptions, "onRequestError">,
+    options?: Pick<DownloadOptions, "onRequestError" | "onBeforeRequest">,
   ): Promise<Zotero.Item | false>;
   /** Copies (or with moveFile, moves) a local file into storage. Doesn't sniff content. */
   importFromFile(options: {
@@ -92,4 +93,22 @@ export function newFilePicker(): FilePicker {
     "chrome://zotero/content/modules/filePicker.mjs",
   ) as { FilePicker: new () => FilePicker };
   return new FilePicker();
+}
+
+/** Zotero 10 records an edit at transaction commit only with an action label.
+ * A new item or attachment cannot be undone this way. */
+export function saveEdit(
+  item: Zotero.Item,
+  action:
+    | "add-tag"
+    | "edit-metadata"
+    | "add-to-collection"
+    | "remove-from-collection"
+    | "move-to-collection",
+) {
+  const options = {
+    undoAction: `undo-action-${action}`,
+    undoActionArgs: { count: 1 },
+  };
+  return item.saveTx(options as Parameters<Zotero.Item["saveTx"]>[0]);
 }

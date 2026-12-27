@@ -148,6 +148,13 @@ describe("search window: searching", function () {
     assert.equal(ctl.selection.size, 2);
     assert.equal(r[1].getAttribute("aria-selected"), "false");
     assert.match(doc.getElementById("s2-status")!.textContent!, /2 selected/);
+    doc.getElementById("s2-results")!.dispatchEvent(
+      new (doc.defaultView as any).KeyboardEvent("keydown", {
+        key: "A",
+        ctrlKey: true,
+      }),
+    );
+    assert.equal(ctl.selection.size, 3);
   });
 
   it("looks up a typed DOI instead of searching", async function () {
@@ -175,11 +182,30 @@ describe("search window: searching", function () {
     const box = doc.querySelector(
       '#s2-fields-of-study input[value="Computer Science"]',
     ) as HTMLInputElement;
-    box.checked = true;
+    box.click();
+    assert.include(
+      doc.getElementById("s2-fields-of-study-count")!.textContent,
+      "1",
+    );
+    assert.include(doc.getElementById("s2-filter-count")!.textContent, "2");
     await ctl.search();
     assert.isTrue(doc.getElementById("s2-banner")!.hidden);
     assert.match(calls[0], /year=2020-/);
     assert.match(calls[0], /fieldsOfStudy=Computer(\+|%20)Science/);
+  });
+
+  it("ignores a late response after Stop waiting", async function () {
+    const { doc, ctl } = await openWindow();
+    setQuery(doc, "attention");
+    const pending = ctl.search();
+    const cancel = doc.getElementById("s2-cancel") as HTMLButtonElement;
+    assert.isFalse(cancel.hidden);
+    cancel.click();
+    assert.isFalse(ctl.busy);
+    await pending;
+    assert.lengthOf(rows(doc), 0);
+    await ctl.search();
+    assert.lengthOf(rows(doc), FIXTURES.length);
   });
 
   it("explains a missing API key with a settings button", async function () {
@@ -251,6 +277,13 @@ describe("search window: searching", function () {
       checked[0].closest(".s2-card")!.getAttribute("data-id"),
       FIXTURES[0].paperId,
     );
+    const action = doc.querySelector(
+      ".s2-card .s2-actions button",
+    ) as HTMLButtonElement;
+    action.focus();
+    ctl.view.refresh();
+    assert.strictEqual(doc.activeElement, action);
+
     // Ticking a second card adds to the same selection
     const other = doc.querySelectorAll<HTMLInputElement>(".s2-card-check")[1];
     other.click();
@@ -334,7 +367,7 @@ describe("search window: related and authors", function () {
     assert.match(calls[0], /\/author\/search\?/);
     const row = doc.querySelector(".s2-author-row") as HTMLElement;
     assert.include(row.textContent, "Google");
-    row.click();
+    row.querySelector("button")!.click();
     await waitFor(() => ctl.stack.length === 2 && !ctl.busy, "author papers");
     assert.match(calls[1], /\/author\/40348417\/papers\?/);
     assert.include(
@@ -346,7 +379,9 @@ describe("search window: related and authors", function () {
     rows(doc)[0].dispatchEvent(
       new (doc.defaultView as any).MouseEvent("mousedown", { bubbles: true }),
     );
-    const name = doc.querySelector("#s2-detail .s2-authors a") as HTMLElement;
+    const name = doc.querySelector(
+      "#s2-detail .s2-authors button",
+    ) as HTMLElement;
     name.click();
     await waitFor(() => ctl.stack.length === 3 && !ctl.busy, "nested author");
   });
@@ -410,7 +445,12 @@ describe("search window: adding", function () {
     (doc.getElementById("s2-tags") as HTMLInputElement).value = "gui, s2";
     // No network in tests
     (doc.getElementById("s2-attach-pdf") as HTMLInputElement).checked = false;
-    await ctl.addBar.add();
+    const adding = ctl.addBar.add();
+    assert.isTrue(menu.disabled);
+    assert.isTrue(path.disabled);
+    await adding;
+    assert.isFalse(menu.disabled);
+    assert.isFalse(path.disabled);
 
     const hint = doc.getElementById("s2-hint")!.textContent!;
     assert.match(hint, new RegExp(`^${FIXTURES.length} added, 0 already`));
@@ -575,6 +615,27 @@ describe("search window: memory and export", function () {
     await waitFor(() => calls.length === 3 && !ctl.busy, "rerun");
     assert.equal(ctl.mode, "simple");
     assert.match(calls[2], /\/paper\/search\?.*query=first/);
+  });
+
+  it("allows only one export until serialization has finished", async function () {
+    const { doc, ctl } = await openWindow();
+    const button = doc.getElementById("s2-export") as HTMLButtonElement;
+    const original = ctl.exportText;
+    let attempts = 0;
+    // Return null so the test never touches the clipboard or opens a picker.
+    ctl.exportText = async () => {
+      attempts++;
+      return null;
+    };
+    try {
+      const first = ctl.export("bibtex");
+      assert.isTrue(button.disabled);
+      await Promise.all([first, ctl.export("bibtex")]);
+      assert.equal(attempts, 1);
+      assert.isFalse(button.disabled);
+    } finally {
+      ctl.exportText = original;
+    }
   });
 
   it("exports the selection as CSV and BibTeX", async function () {

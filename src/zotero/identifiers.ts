@@ -1,3 +1,4 @@
+import { decodeEntities } from "../utils/text";
 import { S2Paper } from "../s2/types";
 
 /** Identifiers we can match against a Zotero library. */
@@ -27,24 +28,57 @@ export const S2_PREFIXES: Record<string, string> = {
   url: "URL",
 };
 
+const DOI_URL = /^(?:https?:\/\/)?(?:dx\.)?doi\.org\//i;
+
 export function normalizeDOI(doi: string): string {
-  return doi
-    .trim()
-    .replace(/^(?:https?:\/\/)?(?:dx\.)?doi\.org\//i, "")
-    .replace(/^doi:\s*/i, "")
-    .toLowerCase();
+  let value = doi.trim().replace(/^doi:\s*/i, "");
+  const fromURL = DOI_URL.test(value);
+  if (fromURL) value = value.replace(DOI_URL, "").split(/[?#]/, 1)[0];
+  if (fromURL || /^10\.\d+%2f/i.test(value)) {
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      // Some suffixes contain a literal percent sign. Keep those intact.
+      value = value.replace(/%2f/gi, "/");
+    }
+  }
+  let excess = 0;
+  for (const c of value) {
+    if (c === ")") excess++;
+    if (c === "(") excess--;
+  }
+  let end = value.length;
+  while (end) {
+    const c = value[end - 1];
+    if (c === ")" && excess > 0) excess--;
+    else if (!".,;".includes(c)) break;
+    end--;
+  }
+  return value.slice(0, end).toLowerCase();
 }
 
 export function normalizeArxiv(id: string): string {
   return id
     .trim()
     .replace(/^arxiv:\s*/i, "")
+    .replace(/\s*\[[^\]]*\]$/, "")
+    .trim()
     .replace(/v\d+$/i, "")
     .toLowerCase();
 }
 
+export function arxivFromURL(input: string): string | undefined {
+  const match =
+    /^(?:https?:\/\/)?(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html|e-print)\/([^\s?#]+)/i.exec(
+      input,
+    );
+  if (!match) return;
+  const id = normalizeArxiv(match[1].replace(/\/$/, "").replace(/\.pdf$/i, ""));
+  return ARXIV_NEW_RE.test(id) || ARXIV_OLD_RE.test(id) ? id : undefined;
+}
+
 export function normalizeTitle(title: string): string {
-  return title
+  return decodeEntities(title)
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -71,7 +105,9 @@ export function parseIdentifier(raw: string): ParsedId {
         return { corpusId: rest.trim(), s2Query: `CorpusId:${rest.trim()}` };
       case "url": {
         // S2 rejects `URL:https://doi.org/…` (400), so read the URL ourselves first
-        const inner = parseIdentifier(rest);
+        const inner = parseIdentifier(
+          rest.trim().replace(/^(?:url:\s*)+/i, ""),
+        );
         return inner.doi || inner.arxiv
           ? inner
           : { s2Query: `URL:${rest.trim()}` };
@@ -83,13 +119,13 @@ export function parseIdentifier(raw: string): ParsedId {
       }
     }
   }
-  const arxivURL =
-    /arxiv\.org\/(?:abs|pdf)\/([^\s?#]+?)(?:\.pdf)?(?:[?#]|$)/i.exec(input);
-  if (arxivURL) {
-    const arxiv = normalizeArxiv(arxivURL[1]);
-    return { arxiv, s2Query: `ARXIV:${arxiv}` };
+  const fromURL = arxivFromURL(input);
+  if (fromURL) return { arxiv: fromURL, s2Query: `ARXIV:${fromURL}` };
+  if (DOI_URL.test(input) || /^10\.\d{4,9}%2f/i.test(input)) {
+    const doi = normalizeDOI(input);
+    if (DOI_RE.test(doi)) return { doi, s2Query: `DOI:${doi}` };
   }
-  if (/^https?:\/\//i.test(input) && !/doi\.org\//i.test(input)) {
+  if (/^https?:\/\//i.test(input)) {
     return { s2Query: `URL:${input}` };
   }
   const doiMatch = DOI_RE.exec(input);
@@ -97,8 +133,8 @@ export function parseIdentifier(raw: string): ParsedId {
     const doi = normalizeDOI(doiMatch[1]);
     return { doi, s2Query: `DOI:${doi}` };
   }
-  if (ARXIV_NEW_RE.test(input) || ARXIV_OLD_RE.test(input)) {
-    const arxiv = normalizeArxiv(input);
+  const arxiv = normalizeArxiv(input);
+  if (ARXIV_NEW_RE.test(arxiv) || ARXIV_OLD_RE.test(arxiv)) {
     return { arxiv, s2Query: `ARXIV:${arxiv}` };
   }
   if (S2_SHA_RE.test(input)) {
@@ -109,19 +145,26 @@ export function parseIdentifier(raw: string): ParsedId {
 
 export function idsFromPaper(paper: S2Paper): PaperIds {
   const ext = paper.externalIds ?? {};
-  return {
-    doi: ext.DOI ? normalizeDOI(ext.DOI) : undefined,
-    arxiv: ext.ArXiv ? normalizeArxiv(ext.ArXiv) : undefined,
-    s2Id: paper.paperId?.toLowerCase(),
-    corpusId:
-      paper.corpusId != null
-        ? String(paper.corpusId)
-        : ext.CorpusId != null
-          ? String(ext.CorpusId)
-          : undefined,
-    title: paper.title,
-    year: paper.year ?? undefined,
-  };
+  const ids: PaperIds = {};
+  if (ext.DOI?.trim()) ids.doi = normalizeDOI(ext.DOI);
+  if (ext.ArXiv?.trim()) ids.arxiv = normalizeArxiv(ext.ArXiv);
+  if (paper.paperId) ids.s2Id = paper.paperId.toLowerCase();
+  const corpus = paper.corpusId ?? ext.CorpusId;
+  if (corpus != null) ids.corpusId = String(corpus);
+  if (paper.title) ids.title = paper.title;
+  if (paper.year != null) ids.year = paper.year;
+  return ids;
+}
+
+/** Keep supplied identifiers for translator lookup, storage and later retries. */
+export function withInputIds(paper: S2Paper, input: PaperIds): S2Paper {
+  const externalIds = { ...paper.externalIds };
+  if (input.doi && !externalIds.DOI?.trim()) externalIds.DOI = input.doi;
+  if (input.arxiv && !externalIds.ArXiv?.trim())
+    externalIds.ArXiv = input.arxiv;
+  if (input.corpusId && externalIds.CorpusId == null)
+    externalIds.CorpusId = input.corpusId;
+  return { ...paper, externalIds };
 }
 
 /** Reads `Key: value` lines from a Zotero Extra field. */

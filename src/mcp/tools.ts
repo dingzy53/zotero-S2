@@ -26,9 +26,8 @@ import {
   itemYear,
 } from "../zotero/dedupe";
 import {
-  ParsedId,
   idsFromPaper,
-  normalizeTitle,
+  withInputIds,
   parseIdentifier,
 } from "../zotero/identifiers";
 import {
@@ -48,8 +47,10 @@ import {
   writeTempPDF,
 } from "../zotero/pdf";
 import { classifyItemType, s2ToZotero } from "../zotero/s2ToZotero";
+import { saveEdit } from "../zotero/apis";
 import { libraryWrites } from "../zotero/writeLock";
 import { ToolError, errorMessage } from "./errors";
+import { NOT_AN_S2_ID, batchLookup, lookupItems } from "./lookup";
 import { JSONSchema } from "./schema";
 
 export interface ToolContext {
@@ -164,82 +165,6 @@ function s2QueryForItem(item: Zotero.Item): string | null {
   const arxiv = itemArxiv(item);
   if (arxiv) return `ARXIV:${arxiv}`;
   return null;
-}
-
-async function lookupItems(
-  ctx: ToolContext,
-  items: Zotero.Item[],
-  fields: string,
-  matchByTitle: boolean,
-): Promise<Array<S2Paper | null>> {
-  const queries = items.map(s2QueryForItem);
-  const withId = queries.map((q, i) => (q ? i : -1)).filter((i) => i >= 0);
-  const papers: Array<S2Paper | null> = items.map(() => null);
-  if (withId.length) {
-    const batch = await ctx.s2.paperBatch(
-      ctx.stats,
-      withId.map((i) => queries[i]!),
-      fields,
-    );
-    withId.forEach((itemIndex, j) => (papers[itemIndex] = batch[j]));
-  }
-  if (matchByTitle) {
-    for (let i = 0; i < items.length; i++) {
-      if (papers[i]) continue;
-      const title = items[i].getField("title") as string;
-      if (!title) continue;
-      const match = await ctx.s2.matchTitle(ctx.stats, title, fields);
-      // S2 returns its closest title even for a different paper. A wrong
-      // match would write its S2 id into Extra, and later runs trust that id
-      if (match && isSameWork(items[i], match)) papers[i] = match;
-    }
-  }
-  return papers;
-}
-
-const NOT_AN_S2_ID =
-  "not a paper id Semantic Scholar accepts; use a DOI, arXiv id, CorpusId or S2 paperId";
-
-/**
- * One `paperBatch` for all ids. S2 answers 400 for the whole batch when it
- * can't read one of them, so on a 400 the batch is retried once with only the
- * id forms S2 always parses, and the others come back in `rejected`. One bad
- * id must not fail the other 24.
- */
-async function batchLookup(
-  ctx: ToolContext,
-  parsed: ParsedId[],
-  fields?: string,
-): Promise<{ papers: Array<S2Paper | null>; rejected: Set<number> }> {
-  const query = (indexes: number[]) =>
-    ctx.s2.paperBatch(
-      ctx.stats,
-      indexes.map((i) => parsed[i].s2Query),
-      fields,
-    );
-  const all = parsed.map((_, i) => i);
-  try {
-    return { papers: await query(all), rejected: new Set() };
-  } catch (e) {
-    if (!(e instanceof S2Error) || e.status !== 400) throw e;
-    const safe = all.filter((i) => {
-      const p = parsed[i];
-      return !!(p.doi || p.arxiv || p.s2Id || p.corpusId);
-    });
-    // Nothing to set aside: the 400 is about something else
-    if (safe.length === all.length) throw e;
-    const found = safe.length ? await query(safe) : [];
-    const papers: Array<S2Paper | null> = parsed.map(() => null);
-    safe.forEach((i, j) => (papers[i] = found[j]));
-    return { papers, rejected: new Set(all.filter((i) => !safe.includes(i))) };
-  }
-}
-
-function isSameWork(item: Zotero.Item, paper: S2Paper): boolean {
-  const title = normalizeTitle(item.getField("title") as string);
-  if (!title || title !== normalizeTitle(paper.title ?? "")) return false;
-  const year = itemYear(item);
-  return !year || !paper.year || year === paper.year;
 }
 
 /**
@@ -470,11 +395,17 @@ export const TOOLS: ToolDef[] = [
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
     async handler(args, ctx) {
-      const fields =
-        args.fields ||
-        (args.include_contexts
-          ? `${SEARCH_FIELDS},contexts,intents,isInfluential`
-          : SEARCH_FIELDS);
+      const requested: string = args.fields || SEARCH_FIELDS;
+      const fields = args.include_contexts
+        ? [
+            ...new Set([
+              ...requested.split(",").map((s) => s.trim()),
+              "contexts",
+              "intents",
+              "isInfluential",
+            ]),
+          ].join(",")
+        : requested;
       const res = await ctx.s2.paperRelations(
         ctx.stats,
         kind,
@@ -890,7 +821,7 @@ export const TOOLS: ToolDef[] = [
       }> = [];
 
       for (let i = 0; i < ids.length; i++) {
-        const paper = papers[i];
+        const paper = papers[i] ? withInputIds(papers[i]!, parsed[i]) : null;
         const row: Row = { id: ids[i] };
         rows.push(row);
         // Zotero's own lookup can still resolve a DOI or arXiv id S2 lacks
@@ -913,7 +844,7 @@ export const TOOLS: ToolDef[] = [
             if (Date.now() >= ctx.deadline) throw new ToolError(OUT_OF_TIME);
             const found = await findExisting(
               lib,
-              paper ? idsFromPaper(paper) : byId!,
+              paper ? { ...parsed[i], ...idsFromPaper(paper) } : byId!,
             );
             let item: Zotero.Item;
             if (found) {
@@ -921,7 +852,7 @@ export const TOOLS: ToolDef[] = [
               row.existing = true;
               if (collectionID && !item.inCollection(collectionID)) {
                 item.addToCollection(collectionID);
-                await item.saveTx();
+                await saveEdit(item, "add-to-collection");
               }
             } else if (!paper) {
               const created = await createFromTranslator(
@@ -1090,7 +1021,15 @@ export const TOOLS: ToolDef[] = [
             const removed = removeFrom.filter((c) => item.inCollection(c.id));
             for (const c of added) item.addToCollection(c.id);
             for (const c of removed) item.removeFromCollection(c.id);
-            if (added.length || removed.length) await item.saveTx();
+            if (added.length || removed.length)
+              await saveEdit(
+                item,
+                !removed.length
+                  ? "add-to-collection"
+                  : added.length
+                    ? "move-to-collection"
+                    : "remove-from-collection",
+              );
             return {
               itemKey: item.key,
               added: added.map((c) => c.key),
@@ -1133,26 +1072,33 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const lib = resolveLibraryID(args.library_id, true);
       const items = (args.item_keys as string[]).map((k) => getItem(lib, k));
-      const papers = await lookupItems(
-        ctx,
-        items,
-        "paperId,externalIds,openAccessPdf",
-        false,
-      );
+      let papers: Array<S2Paper | null> = [];
+      let warning: string | undefined;
+      try {
+        ({ papers } = await lookupItems(
+          ctx,
+          items.map((item) => ({ query: s2QueryForItem(item) })),
+          "paperId,externalIds,openAccessPdf",
+          false,
+        ));
+      } catch (error) {
+        if (!(error instanceof S2Error)) throw error;
+        warning = `Using Zotero and arXiv resolvers only. ${error.message}`;
+      }
       const results = await Promise.all(
         items.map(async (item, i) => ({
           itemKey: item.key,
           pdf: await attachPDFBy(ctx.deadline, item, papers[i]),
         })),
       );
-      return { results, ...pdfHint(results) };
+      return { results, ...pdfHint(results), ...(warning && { warning }) };
     },
   },
   {
     name: "zotero_add_pdf_from_url",
     title: "Add a PDF from a URL",
     description:
-      "Download a PDF into Zotero. Works with direct PDF links and with article landing pages (Zotero follows the page to its PDF). With parent_item_key it is attached to that item; otherwise it is saved standalone (optionally into a collection) and Zotero's metadata recognizer creates a parent item. Many publisher sites refuse automated downloads; the error then says what the site answered. If so, or if the PDF is already on disk, fetch the file yourself and use zotero_add_pdf_file.",
+      "Download a PDF into Zotero. Works with direct PDF links and with article landing pages (Zotero follows the page to its PDF). With parent_item_key it is attached to that item; otherwise it is saved standalone (optionally into a collection) and Zotero's metadata recognizer creates a parent item. A slow import returns status pending and continues in Zotero. Check the library before retrying. Many publisher sites refuse automated downloads; the error then says what the site answered. If so, or if the PDF is already on disk, fetch the file yourself and use zotero_add_pdf_file.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1170,9 +1116,13 @@ export const TOOLS: ToolDef[] = [
       destructiveHint: false,
       openWorldHint: true,
     },
-    async handler(args) {
+    async handler(args, ctx) {
       const lib = resolveLibraryID(args.library_id, true);
-      return importPDFFromURL(args.url, await pdfTarget(lib, args));
+      return importPDFFromURL(
+        args.url,
+        await pdfTarget(lib, args),
+        ctx.deadline,
+      );
     },
   },
   {
@@ -1268,26 +1218,58 @@ export const TOOLS: ToolDef[] = [
     async handler(args, ctx) {
       const lib = resolveLibraryID(args.library_id, true);
       const items = (args.item_keys as string[]).map((k) => getItem(lib, k));
-      const papers = await lookupItems(ctx, items, FULL_FIELDS, true);
+      const { papers, errors } = await lookupItems(
+        ctx,
+        items.map((item) => ({
+          query: s2QueryForItem(item),
+          title: item.getField("title") as string,
+          year: itemYear(item),
+        })),
+        FULL_FIELDS,
+        true,
+      );
       const results = [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         const paper = papers[i];
         if (!paper) {
-          results.push({ itemKey: item.key, matched: false });
+          results.push({
+            itemKey: item.key,
+            matched: false,
+            ...(errors.has(i) && { error: errors.get(i) }),
+          });
           continue;
         }
-        // Before the fields: they are checked against the item's type
-        const retyped = args.fix_item_type ? fixItemType(item, paper) : null;
-        const changed = applyMapped(item, s2ToZotero(paper), !args.overwrite);
-        if (changed.length || retyped) await item.saveTx();
-        results.push({
-          itemKey: item.key,
-          matched: true,
-          paperId: paper.paperId,
-          changed,
-          ...(retyped && { itemType: retyped }),
-        });
+        results.push(
+          await libraryWrites.run(async () => {
+            if (Date.now() >= ctx.deadline) {
+              return {
+                itemKey: item.key,
+                matched: true,
+                paperId: paper.paperId,
+                error: OUT_OF_TIME,
+              };
+            }
+            // Retype first so field validity reflects the destination type.
+            const retyped = args.fix_item_type
+              ? fixItemType(item, paper)
+              : null;
+            const changed = applyMapped(
+              item,
+              s2ToZotero(paper),
+              !args.overwrite,
+            );
+            if (changed.length || retyped)
+              await saveEdit(item, "edit-metadata");
+            return {
+              itemKey: item.key,
+              matched: true,
+              paperId: paper.paperId,
+              changed,
+              ...(retyped && { itemType: retyped }),
+            };
+          }),
+        );
       }
       return { results };
     },

@@ -171,6 +171,14 @@ describe("HTTP REST mirror", function () {
     assert.match(r.json.server.buildTime, ISO_TIME);
   });
 
+  it("accepts an empty POST for a tool with no required arguments", async function () {
+    const r = await send("POST", "/s2/tools/zotero_list_collections", {
+      headers: AUTH,
+    });
+    assert.equal(r.status, 200);
+    assert.isArray(r.json.collections);
+  });
+
   it("runs a tool, and reports bad names and arguments", async function () {
     const ok = await send("POST", "/s2/tools/zotero_list_collections", {
       headers: { ...AUTH, ...JSON_TYPE },

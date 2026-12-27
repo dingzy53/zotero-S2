@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
 const ENDPOINT = process.env.ZOTERO_S2_URL || "http://127.0.0.1:23119/s2/mcp";
-const TOKEN = (process.env.ZOTERO_S2_TOKEN || "").trim();
+const TOKEN = process.env.ZOTERO_S2_TOKEN || "";
 const CACHE_FILE =
   process.env.ZOTERO_S2_CACHE ||
   join(
@@ -50,13 +50,21 @@ function fail(message) {
 if (!TOKEN) {
   fail(`ZOTERO_S2_TOKEN is not set. Copy the command from ${SETTINGS}.`);
 }
+if (!/^[\x21-\x7e]+$/.test(TOKEN)) {
+  fail(
+    `ZOTERO_S2_TOKEN must be printable ASCII without spaces. Copy the command from ${SETTINGS}.`,
+  );
+}
 try {
   // The token must never leave this computer; the plugin listens on loopback only
-  const { protocol, hostname } = new URL(ENDPOINT);
+  const { protocol, hostname, username, password } = new URL(ENDPOINT);
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(hostname);
-  if (protocol !== "http:" || !loopback) throw new Error("not loopback");
+  if (protocol !== "http:" || !loopback || username || password)
+    throw new Error("not loopback");
 } catch {
-  fail(`ZOTERO_S2_URL must be an http:// URL on 127.0.0.1, got "${ENDPOINT}".`);
+  fail(
+    `ZOTERO_S2_URL must be an http:// URL on 127.0.0.1 without credentials.`,
+  );
 }
 
 // --- saved results ---------------------------------------------------------
@@ -152,6 +160,7 @@ async function forward(msg, timeoutMs = TIMEOUT_MS) {
   try {
     res = await fetch(ENDPOINT, {
       method: "POST",
+      redirect: "manual",
       headers: headersFor(msg),
       body: JSON.stringify(msg),
       signal: AbortSignal.timeout(timeoutMs),
@@ -168,6 +177,11 @@ async function forward(msg, timeoutMs = TIMEOUT_MS) {
       problem: `Zotero isn't running (no answer at ${ENDPOINT}). Start Zotero and retry this call; no reconnect is needed.`,
     };
   }
+  if (res.status >= 300 && res.status < 400) {
+    return {
+      problem: "Zotero S2 will not follow a redirect. Check ZOTERO_S2_URL.",
+    };
+  }
   if (!text && res.status === 202) return { rpc: null };
   let body = null;
   try {
@@ -175,12 +189,12 @@ async function forward(msg, timeoutMs = TIMEOUT_MS) {
   } catch {
     // Not JSON: Zotero's own error page
   }
-  if (body && body.jsonrpc === "2.0") return { rpc: body };
   if (res.status === 401) {
     return {
       problem: `Zotero rejected the bearer token. Copy the command again from ${SETTINGS} (the token changes when you click Regenerate) and update ZOTERO_S2_TOKEN.`,
     };
   }
+  if (body && body.jsonrpc === "2.0") return { rpc: body };
   if (res.status === 503) {
     return {
       retryable: true,
@@ -227,7 +241,15 @@ function withListChanged(value) {
 let servedTools = null;
 /** True while the client holds answers that didn't come from a running Zotero. */
 let stale = false;
-let watching = false;
+let watchTimer;
+let watchVersion;
+
+function stopWatching() {
+  clearInterval(watchTimer);
+  watchTimer = undefined;
+  watchVersion = undefined;
+  stale = false;
+}
 
 /** Zotero's answer, adjusted where the bridge behaves differently. */
 function live(msg, rpc) {
@@ -242,7 +264,7 @@ function live(msg, rpc) {
   }
   if (msg.method === "tools/list") {
     servedTools = JSON.stringify(rpc.result.tools ?? []);
-    stale = false;
+    stopWatching();
   }
   return rpc;
 }
@@ -259,7 +281,7 @@ function offline(msg, problem, canWatch, isDown) {
         ? params.protocolVersion
         : LEGACY_VERSIONS[0];
       negotiated = protocolVersion;
-      if (canWatch) watch();
+      if (canWatch) watch(params?._meta?.[META_VERSION]);
       const note = isDown
         ? "Zotero was not reachable when this session started. The tools work as soon as Zotero is running; there is no need to reconnect."
         : problem;
@@ -278,14 +300,14 @@ function offline(msg, problem, canWatch, isDown) {
       return result(id, {});
     case "server/discover":
       if (!cache[method]) return error(id, -32603, problem);
-      if (canWatch) watch();
+      if (canWatch) watch(params?._meta?.[META_VERSION]);
       return result(id, withListChanged(cache[method]));
     case "tools/list": {
       // With nothing saved yet the list is empty until Zotero starts; the
       // client is then told to ask again (notifications/tools/list_changed)
       const saved = cache[method] ?? { tools: [] };
       servedTools = JSON.stringify(saved.tools ?? []);
-      if (canWatch) watch();
+      if (canWatch) watch(params?._meta?.[META_VERSION]);
       return result(id, saved);
     }
     case "tools/call":
@@ -302,30 +324,37 @@ function offline(msg, problem, canWatch, isDown) {
  * After answering from the saved copy, looks for Zotero until it is up, then
  * refreshes the copy and tells the client if the tool list changed.
  */
-function watch() {
+function watch(version) {
   stale = true;
-  if (watching) return;
-  watching = true;
+  watchVersion = version ?? watchVersion;
+  if (watchTimer) return;
   let polling = false;
   const timer = setInterval(async () => {
     if (polling) return;
     polling = true;
     try {
-      const { rpc } = await forward(
+      const { rpc, down, retryable } = await forward(
         {
           jsonrpc: "2.0",
           id: "zotero-s2-bridge",
           method: "tools/list",
+          ...(watchVersion && {
+            params: { _meta: { [META_VERSION]: watchVersion } },
+          }),
         },
         Math.min(TIMEOUT_MS, 5000),
       );
+      // A newer live list wins over this poll. A rejected token cannot
+      // change until the bridge process is restarted.
+      if (!stale || watchTimer !== timer || down || retryable) return;
+      stopWatching();
       if (!rpc?.result) return;
-      clearInterval(timer);
-      watching = false;
-      remember("tools/list", rpc.result);
-      // A newer request may already have fetched the real list
-      if (!stale) return;
-      stale = false;
+      const previous = cache["tools/list"];
+      const refreshed =
+        previous?._meta && !rpc.result._meta
+          ? { ...rpc.result, _meta: previous._meta }
+          : rpc.result;
+      remember("tools/list", refreshed);
       if (
         servedTools !== null &&
         JSON.stringify(rpc.result.tools ?? []) !== servedTools
@@ -339,6 +368,7 @@ function watch() {
     }
   }, POLL_MS);
   // Don't keep the process alive once the client has closed stdin
+  watchTimer = timer;
   timer.unref();
 }
 
@@ -383,6 +413,7 @@ lines.on("line", (line) => {
   pending.add(work);
 });
 lines.on("close", async () => {
+  stopWatching();
   // The client is gone; let running calls finish, then leave
   await Promise.allSettled([...pending]);
   await cacheWrites;

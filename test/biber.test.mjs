@@ -14,8 +14,14 @@ import { build } from "esbuild";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 function hasBiber() {
-  const probe = spawnSync("biber", ["--version"], { encoding: "utf8" });
-  return !probe.error && probe.status === 0;
+  const probe = spawnSync("biber", ["--version"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (probe.error?.code === "ENOENT") return false;
+  if (probe.error) throw probe.error;
+  assert.equal(probe.status, 0, probe.stderr);
+  return true;
 }
 
 describe("bibtex datamodel validation", () => {
@@ -139,8 +145,19 @@ describe("bibtex datamodel validation", () => {
       const built = [DEEP_LEARNING, ATTENTION, ARXIV_ONLY]
         .map((p) => bibtexFromPaper(p))
         .join("\n\n");
+      const collisions = joinBibtex(
+        [
+          { id: "x", paper: null },
+          { id: "y", paper: null },
+        ],
+        ["x", "y"].map((paperId) => ({
+          ...DEEP_LEARNING,
+          paperId,
+          title: "Collision &amp; literal \\",
+        })),
+      ).text;
       const bibPath = join(dir, "generated.bib");
-      await writeFile(bibPath, `${text}\n${built}\n`, "utf8");
+      await writeFile(bibPath, `${text}\n${built}\n${collisions}`, "utf8");
 
       const res = spawnSync(
         "biber",
@@ -152,8 +169,9 @@ describe("bibtex datamodel validation", () => {
           dir,
           bibPath,
         ],
-        { encoding: "utf8" },
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       );
+      if (res.error) throw res.error;
       const output = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
       assert.equal(res.status, 0, output);
       assert.doesNotMatch(output, /\b(?:WARN|ERROR)\s+-/, output);

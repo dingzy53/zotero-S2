@@ -1,4 +1,5 @@
 import { assert } from "chai";
+import { bridgePath, shellArgument } from "../src/modules/bridge";
 import { config } from "../package.json";
 
 const prefix = `${config.prefsPrefix}.`;
@@ -54,7 +55,10 @@ describe("settings pane", function () {
     assert.include(stdio.value, `-e ZOTERO_S2_TOKEN=${saved}`);
     // The test Zotero isn't on the default port, so the URL is spelled out
     assert.include(stdio.value, `-e ZOTERO_S2_URL=${endpoint.value}`);
-    const bridge = /-- node "(.+)"$/.exec(stdio.value)![1];
+    const bridge = bridgePath();
+    assert.isTrue(
+      stdio.value.endsWith("-- node " + shellArgument(bridge, Zotero.isWin)),
+    );
     assert.isTrue(bridge.startsWith(Zotero.DataDirectory.dir));
     // Startup writes it in the background
     let script = "";
@@ -96,6 +100,12 @@ describe("settings pane", function () {
     );
     assert.include(help, "Bearer");
     assert.include(help, "token");
+
+    const clear = doc.getElementById(id("clear-history")) as any;
+    const originalLabel = clear.label;
+    clear.doCommand();
+    clear.doCommand();
+    await waitFor(() => clear.label === originalLabel, "restored label");
 
     const savedKey = Zotero.Prefs.get(`${prefix}apiKey`, true);
     const keyInput = doc.getElementById(id("apikey")) as HTMLInputElement;

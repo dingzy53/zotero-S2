@@ -1,3 +1,5 @@
+import { saveEdit } from "../src/zotero/apis";
+import { noteHTML } from "../src/zotero/importer";
 import { assert } from "chai";
 import {
   classifyItemType,
@@ -6,11 +8,57 @@ import {
   splitName,
 } from "../src/zotero/s2ToZotero";
 import type { S2Paper } from "../src/s2/types";
-import { parseIdentifier } from "../src/zotero/identifiers";
-import { compactSnippet } from "../src/s2/fields";
+import {
+  normalizeTitle,
+  idsFromPaper,
+  withInputIds,
+  parseIdentifier,
+} from "../src/zotero/identifiers";
+import { decodeEntities } from "../src/utils/text";
+import { compactPaper, trimRawPaper, compactSnippet } from "../src/s2/fields";
 import { ARXIV_ONLY, ATTENTION, DEEP_LEARNING } from "./fixtures";
 
+describe("undo labels", function () {
+  it("stages a single affected item using a built-in Zotero action", async function () {
+    let received: unknown;
+    const item = {
+      saveTx: async (options: unknown) => {
+        received = options;
+        return true;
+      },
+    } as unknown as Zotero.Item;
+    await saveEdit(item, "add-to-collection");
+    assert.deepEqual(received, {
+      undoAction: "undo-action-add-to-collection",
+      undoActionArgs: { count: 1 },
+    });
+  });
+});
+
 describe("s2ToZotero", function () {
+  it("decodes metadata once and leaves the raw response and URLs alone", function () {
+    const raw = {
+      ...DEEP_LEARNING,
+      title: "A &amp; B",
+      abstract: "&#x1F4DA; &amp;lt;",
+      url: "https://example.org/?p=1&amp;q=2",
+      journal: { name: "A &amp; B" },
+      authors: [{ name: "A O&#8217;Brian", authorId: null }],
+    };
+    assert.equal(normalizeTitle(raw.title), normalizeTitle("A & B"));
+    const mapped = s2ToZotero(raw);
+    assert.equal(mapped.fields.publicationTitle, "A & B");
+    assert.equal(mapped.fields.abstractNote, "📚 &lt;");
+    assert.equal(mapped.creators[0].lastName, "O’Brian");
+    assert.equal(mapped.fields.url, raw.url);
+    assert.equal(compactPaper(raw)?.title, "A & B");
+    assert.equal(trimRawPaper(raw).title, "A &amp; B");
+    assert.equal(
+      decodeEntities("&#xD800; &#9999999; &unknown;"),
+      "&#xD800; &#9999999; &unknown;",
+    );
+  });
+
   it("maps a journal article", function () {
     const m = s2ToZotero(DEEP_LEARNING);
     assert.equal(m.itemType, "journalArticle");
@@ -208,6 +256,10 @@ describe("mergeExtra", function () {
       "CorpusID: 1\nfoo\nS2 Paper ID: abc",
     );
     assert.equal(mergeExtra("", ["A: 1"]), "A: 1");
+    assert.equal(
+      mergeExtra("DOI", ["DOI: 10.1/first", "doi: 10.1/other"]),
+      "DOI\nDOI: 10.1/first",
+    );
   });
 });
 
@@ -216,10 +268,30 @@ describe("parseIdentifier", function () {
     ["DOI:10.1038/NATURE14539", "DOI:10.1038/nature14539"],
     ["https://doi.org/10.1038/nature14539", "DOI:10.1038/nature14539"],
     ["10.1038/nature14539", "DOI:10.1038/nature14539"],
+    [
+      "https://doi.org/10.1038%2Fnature14539?from=web#sec",
+      "DOI:10.1038/nature14539",
+    ],
+    ["URL:https://dx.doi.org/10.1234/a%28b%29#part", "DOI:10.1234/a(b)"],
+    ["10.1234/series(1)).", "DOI:10.1234/series(1)"],
+    ["10.1234/series(1);", "DOI:10.1234/series(1)"],
+    ["10.1234%2Fab%cd", "DOI:10.1234/ab%cd"],
+    [
+      "https://example.org/doi.org/10.1234/a",
+      "URL:https://example.org/doi.org/10.1234/a",
+    ],
     ["arXiv:1706.03762v5", "ARXIV:1706.03762"],
     ["https://arxiv.org/abs/1706.03762v2", "ARXIV:1706.03762"],
     ["https://arxiv.org/pdf/1706.03762.pdf", "ARXIV:1706.03762"],
     ["1706.03762", "ARXIV:1706.03762"],
+    ["arXiv:2401.00001v2 [cs.LG]", "ARXIV:2401.00001"],
+    ["2401.00001 [cs.LG]", "ARXIV:2401.00001"],
+    ["https://arxiv.org/html/2401.00001v3#S1", "ARXIV:2401.00001"],
+    ["https://arxiv.org/e-print/hep-th/9901001v1?x=1", "ARXIV:hep-th/9901001"],
+    [
+      "https://notarxiv.org/abs/2401.00001",
+      "URL:https://notarxiv.org/abs/2401.00001",
+    ],
     ["CorpusId:13756489", "CorpusId:13756489"],
     [
       "204E3073870FAE3D05BCBC2F6A8E263D9B72E776",
@@ -249,4 +321,40 @@ describe("parseIdentifier", function () {
       assert.equal(parseIdentifier(input).s2Query, expected);
     });
   }
+});
+
+describe("identifier merging", function () {
+  it("keeps input IDs without mutating sparse S2 responses", function () {
+    const parsed = parseIdentifier("DOI:10.1234/Example");
+    const result = { paperId: "ABC", externalIds: null };
+    const merged = { ...parsed, ...idsFromPaper(result) };
+    assert.equal(merged.doi, "10.1234/example");
+    assert.equal(merged.s2Id, "abc");
+    assert.notProperty(merged, "arxiv");
+    const paper = withInputIds(result, { ...parsed, arxiv: "2401.00001" });
+    assert.deepEqual(paper.externalIds, {
+      DOI: "10.1234/example",
+      ArXiv: "2401.00001",
+    });
+    assert.isNull(result.externalIds);
+  });
+
+  it("uses the resolved DOI when the service supplies it", function () {
+    const paper = withInputIds(
+      { paperId: "abc", externalIds: { DOI: "10.1234/new" } },
+      { doi: "10.1234/old" },
+    );
+    assert.equal(paper.externalIds?.DOI, "10.1234/new");
+  });
+});
+
+describe("notes", function () {
+  it("preserves supported rich text and escapes plain-text inequalities", function () {
+    assert.equal(
+      noteHTML("<0.05 & >0.001\r\n<2020"),
+      "<p>&lt;0.05 &amp; &gt;0.001<br/>&lt;2020</p>",
+    );
+    assert.equal(noteHTML("<p class='a'>value</p>"), "<p class='a'>value</p>");
+    assert.equal(noteHTML("<p-value"), "<p>&lt;p-value</p>");
+  });
 });

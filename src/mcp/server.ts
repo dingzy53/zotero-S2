@@ -175,13 +175,36 @@ export function createMcpHandler(opts: McpServerOptions) {
         "Expected a JSON-RPC 2.0 message",
       );
     }
-    // Notifications and stray client responses need no reply
-    if (!("id" in msg) || typeof msg.method !== "string") {
+    const id: Id = msg.id ?? null;
+    if (id !== null && typeof id !== "string" && typeof id !== "number") {
+      return rpcError(400, null, ERR.INVALID_REQUEST, "Invalid request ID");
+    }
+    // Client responses are the only messages with an ID and no method.
+    if (
+      "id" in msg &&
+      !("method" in msg) &&
+      "result" in msg !== "error" in msg
+    ) {
       return [202, {}, ""];
     }
-
-    const id: Id = msg.id;
+    if (typeof msg.method !== "string" || !msg.method.trim()) {
+      return rpcError(400, id, ERR.INVALID_REQUEST, "Expected a method name");
+    }
+    if (!("id" in msg)) return [202, {}, ""];
     const method: string = msg.method;
+    if (
+      msg.params !== undefined &&
+      (msg.params === null ||
+        typeof msg.params !== "object" ||
+        Array.isArray(msg.params))
+    ) {
+      return rpcError(
+        400,
+        id,
+        ERR.INVALID_PARAMS,
+        "Expected params to be an object",
+      );
+    }
     const params = msg.params ?? {};
     const modernVersion = params?._meta?.[META_VERSION];
     const isModern = modernVersion !== undefined;

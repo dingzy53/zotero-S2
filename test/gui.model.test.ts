@@ -11,6 +11,7 @@ import {
   pageArgs,
   pageRange,
   papersFromResult,
+  uniquePapers,
   planSearch,
   relevanceQuery,
   sortPapers,
@@ -85,6 +86,14 @@ describe("gui model: filters", function () {
 });
 
 describe("gui model: queries", function () {
+  it("recognizes arXiv category suffixes without turning ordinary titles into ids", function () {
+    assert.equal(
+      detectIdentifier("arXiv:2401.00001v2 [cs.LG]"),
+      "ARXIV:2401.00001",
+    );
+    assert.isNull(detectIdentifier("A title [cs.LG]"));
+  });
+
   it("replaces hyphens for relevance search only", function () {
     assert.equal(
       relevanceQuery("self-supervised  learning"),
@@ -199,6 +208,17 @@ describe("gui model: paging", function () {
 });
 
 describe("gui model: results", function () {
+  it("keeps row order and the original selection across overlapping bulk pages", function () {
+    const merged = uniquePapers([
+      ATTENTION,
+      DEEP_LEARNING,
+      { ...ATTENTION, title: "later" },
+      ARXIV_ONLY,
+      ARXIV_ONLY,
+    ]);
+    assert.deepEqual(merged, [ATTENTION, DEEP_LEARNING, ARXIV_ONLY]);
+  });
+
   it("unwraps citations and drops stubs without a paperId", function () {
     const value = {
       data: [

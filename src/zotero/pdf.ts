@@ -1,3 +1,5 @@
+import { decodeEntities } from "../utils/text";
+import { normalizeArxiv } from "./identifiers";
 import { Semaphore } from "../s2/rateLimiter";
 import { S2Paper } from "../s2/types";
 import { ToolError, errorMessage } from "../mcp/errors";
@@ -48,15 +50,25 @@ export function attachPDFBy(
   item: Zotero.Item,
   paper?: S2Paper | null,
 ): Promise<PdfStatus> {
-  const attempt = attachPDF(item, paper);
+  return waitForDownload(attachPDF(item, paper), deadline);
+}
+
+export async function waitForDownload<T>(
+  attempt: Promise<T>,
+  deadline: number,
+): Promise<T | "pending"> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<PdfStatus>((resolve) => {
+  const timeout = new Promise<"pending">((resolve) => {
     timer = setTimeout(
       () => resolve("pending"),
       Math.max(0, deadline - Date.now()),
     );
   });
-  return Promise.race([attempt, timeout]).finally(() => clearTimeout(timer));
+  try {
+    return await Promise.race([attempt, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function attachOnce(
@@ -69,7 +81,9 @@ async function attachOnce(
     const resolvers: UrlResolver[] = [];
     const oaURL = paper?.openAccessPdf?.url;
     if (oaURL) resolvers.push({ url: oaURL, accessMethod: "Semantic Scholar" });
-    const arxiv = paper?.externalIds?.ArXiv || itemArxiv(item);
+    const arxiv = paper?.externalIds?.ArXiv
+      ? normalizeArxiv(paper.externalIds.ArXiv)
+      : itemArxiv(item);
     if (arxiv) {
       resolvers.push({
         url: `https://arxiv.org/pdf/${arxiv}`,
@@ -78,9 +92,15 @@ async function attachOnce(
     }
     resolvers.push(...Attachments().getFileResolvers(item));
 
-    const attachment = await downloads.run(async () =>
-      // Something else may have attached one while we waited for a slot
-      hasPDF(item) ? "already" : Attachments().addFileFromURLs(item, resolvers),
+    const attachment = await serializeOnParent(item.id, () =>
+      downloads.run(async () =>
+        // A local or URL import may have attached one while we waited.
+        hasPDF(item)
+          ? "already"
+          : Attachments().addFileFromURLs(item, resolvers, {
+              onBeforeRequest: checkDownloadURL,
+            }),
+      ),
     );
     if (attachment === "already") return "already";
     return attachment ? "attached" : "not_found";
@@ -126,6 +146,7 @@ export async function checkPDFFile(path: string): Promise<number> {
   if (!PathUtils.isAbsolute(path)) {
     throw new ToolError("path must be an absolute path on the Zotero computer");
   }
+  if (!/\.pdf$/i.test(path)) throw new ToolError("path must end in .pdf");
   let info: { type?: string; size?: number };
   try {
     info = await IOUtils.stat(path);
@@ -133,7 +154,6 @@ export async function checkPDFFile(path: string): Promise<number> {
     throw new ToolError(`No file at ${path}`);
   }
   if (info.type !== "regular") throw new ToolError(`${path} is not a file`);
-  if (!/\.pdf$/i.test(path)) throw new ToolError("path must end in .pdf");
   const size = info.size ?? 0;
   if (size === 0) throw new ToolError("The file is empty");
   if (size > MAX_PDF_BYTES) {
@@ -155,29 +175,63 @@ function tempPDFPath(): string {
   return PathUtils.join(PathUtils.tempDir, `zotero-s2-${hex}.pdf`);
 }
 
-/** Decodes base64 PDF bytes into a temp file, which the caller must remove. */
-export async function writeTempPDF(base64: string): Promise<string> {
+/** One MiB of encoded text is an integral number of base64 quartets. */
+const BASE64_CHUNK = 1024 * 1024;
+
+export async function decodePDF(base64: string): Promise<Uint8Array> {
   const b64 = base64.replace(/^data:[^,]*;base64,/i, "").replace(/\s+/g, "");
-  // Check the size before decoding, so an oversized upload costs no memory
   const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
-  if (Math.floor((b64.length * 3) / 4) - padding > MAX_PDF_BYTES) {
+  const size = Math.floor((b64.length * 3) / 4) - padding;
+  if (size > MAX_PDF_BYTES) {
     throw new ToolError(`content_base64 is larger than ${MAX_MB} MB`);
   }
-  let binary: string;
-  try {
-    binary = atob(b64);
-  } catch {
+  if (!b64) throw new ToolError("content_base64 is empty");
+  if (size < 0 || b64.indexOf("=") !== (padding ? b64.length - padding : -1)) {
     throw new ToolError("content_base64 is not valid base64");
   }
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  if (!bytes.length) throw new ToolError("content_base64 is empty");
-  if (!isPDFBytes(bytes)) {
-    throw new ToolError("content_base64 is not a PDF (no %PDF- header)");
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (let start = 0; start < b64.length; start += BASE64_CHUNK) {
+    if (start) await new Promise((resolve) => setTimeout(resolve, 0));
+    const part = b64.slice(start, start + BASE64_CHUNK);
+    try {
+      const native = (
+        Uint8Array as typeof Uint8Array & {
+          fromBase64?: (s: string) => Uint8Array;
+        }
+      ).fromBase64;
+      if (native) {
+        const chunk = native(part);
+        bytes.set(chunk, offset);
+        offset += chunk.length;
+      } else {
+        const binary = atob(part);
+        for (let i = 0; i < binary.length; i++)
+          bytes[offset++] = binary.charCodeAt(i);
+      }
+    } catch {
+      throw new ToolError("content_base64 is not valid base64");
+    }
+    if (start === 0 && !isPDFBytes(bytes)) {
+      throw new ToolError("content_base64 is not a PDF (no %PDF- header)");
+    }
   }
+  if (offset !== size)
+    throw new ToolError("content_base64 is not valid base64");
+  return bytes;
+}
+
+/** Creates an owned temp file. Successful callers remove it after import. */
+export async function writeTempPDF(base64: string): Promise<string> {
+  const bytes = await decodePDF(base64);
   const path = tempPDFPath();
-  await IOUtils.write(path, bytes);
-  return path;
+  try {
+    await IOUtils.write(path, bytes);
+    return path;
+  } catch (e) {
+    await IOUtils.remove(path, { ignoreAbsent: true }).catch(() => {});
+    throw e;
+  }
 }
 
 /** One import per parent at a time, so the duplicate check can't race. */
@@ -289,11 +343,21 @@ export async function importPDFFile(
 }
 
 /** A sanitized base name from the URL's last path segment, if it names a PDF. */
-function baseNameFromURL(url: string): string | undefined {
+export function baseNameFromURL(
+  url: string,
+  sanitize: (name: string) => string = (name) =>
+    Zotero.File.getValidFileName(name),
+): string | undefined {
   try {
     const leaf = decodeURIComponent(new URL(url).pathname.split("/").pop()!);
     const m = /^(.+)\.pdf$/i.exec(leaf);
-    return m ? m[1] : undefined;
+    if (!m) return;
+    // A decoded DOI can contain separators even though we split at the last slash.
+    const name = sanitize(m[1].replace(/[\\/]/g, "-"))
+      .trim()
+      .replace(/[. ]+$/, "");
+    if (!name || /[\\/]/.test(name)) return;
+    return name;
   } catch {
     return undefined;
   }
@@ -332,25 +396,6 @@ function describeRequestError(e: unknown): string {
 const BOT_CHECK =
   /not a (ro)?bot|just a moment|captcha|are you (a )?(human|robot)|verif(y|ying) (you|that)|access denied|attention required|security check|checking your browser/i;
 
-function fromCodePointSafe(raw: string, code: number): string {
-  return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
-    ? String.fromCodePoint(code)
-    : raw;
-}
-
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&#x([0-9a-f]+);/gi, (raw, hex) =>
-      fromCodePointSafe(raw, parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (raw, n) => fromCodePointSafe(raw, Number(n)))
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
-}
-
 /**
  * Zotero found no PDF and no request failed, so the site answered with a web
  * page. One extra GET tells a bot check from an ordinary page without a PDF
@@ -363,11 +408,13 @@ async function probePage(
   try {
     const xhr = await Zotero.HTTP.request("GET", url, {
       responseType: "text",
+      followRedirects: false,
       successCodes: false,
       errorDelayMax: 0,
       timeout: 15_000,
     } as any);
-    if (!xhr.status) return null;
+    if (!xhr.status || (xhr.status >= 300 && xhr.status < 400)) return null;
+    checkDownloadURL(xhr.responseURL || url);
     const host = new URL(xhr.responseURL || url).host;
     const type = xhr.getResponseHeader("Content-Type") ?? "";
     if (!/html/i.test(type)) {
@@ -410,6 +457,7 @@ function failureLog() {
     add,
     reasons,
     options: {
+      onBeforeRequest: checkDownloadURL,
       onRequestError(e: unknown) {
         add(describeRequestError(e));
         // false: don't retry. Same as Zotero without a handler
@@ -428,7 +476,7 @@ function failureLog() {
 }
 
 /** Zotero downloads over http(s) only; a local file needs the other tool. */
-function checkDownloadURL(url: string): void {
+export function checkDownloadURL(url: string): void {
   if (/^file:\/\//i.test(url)) {
     let path = "";
     try {
@@ -450,20 +498,58 @@ function checkDownloadURL(url: string): void {
   } catch {
     throw new ToolError("url must be a valid http(s) URL");
   }
-  const host = parsed.hostname.toLowerCase();
-  const isLoopback =
+  const host = parsed.hostname
+    .toLowerCase()
+    .replace(/\.+$/, "")
+    .replace(/^\[|\]$/g, "");
+  if (
+    parsed.username ||
+    parsed.password ||
+    !host ||
     host === "localhost" ||
-    host === "::1" ||
-    host === "[::1]" ||
-    host === "0.0.0.0" ||
-    host === "0:0:0:0:0:0:0:1" ||
-    host === "[0:0:0:0:0:0:0:1]" ||
-    /^127\./.test(host);
-  if (isLoopback) {
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    privateAddress(host)
+  ) {
     throw new ToolError(
-      "Zotero can't download from a server on this computer. For a PDF that is already on disk, use zotero_add_pdf_file with its path.",
+      "Use a public download URL without credentials. For a PDF that is already on disk, use zotero_add_pdf_file with its path.",
     );
   }
+}
+
+// URL canonicalizes IP literals, including the last 32 bits of IPv4-mapped IPv6.
+function privateAddress(host: string): boolean {
+  if (host.includes(":")) {
+    const mapped = /^::ffff:([a-f0-9]+):([a-f0-9]+)$/.exec(host);
+    if (mapped) {
+      const hi = parseInt(mapped[1], 16);
+      return privateIPv4(hi >> 8, hi & 255);
+    }
+    const first = parseInt(host.split(":")[0] || "0", 16);
+    // Unspecified/loopback, unique local, link-local and multicast.
+    return (
+      first === 0 ||
+      (first & 0xfe00) === 0xfc00 ||
+      (first & 0xffc0) === 0xfe80 ||
+      (first & 0xff00) === 0xff00
+    );
+  }
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
+  const [a, b] = host.split(".").map(Number);
+  return privateIPv4(a, b);
+}
+
+function privateIPv4(a: number, b: number): boolean {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
 }
 
 /**
@@ -480,7 +566,7 @@ async function resolveFromURL<T>(
   url: string,
   download: (
     resolvers: UrlResolver[],
-    options: Pick<DownloadOptions, "onRequestError">,
+    options: Pick<DownloadOptions, "onRequestError" | "onBeforeRequest">,
   ) => Promise<T | false>,
 ): Promise<T> {
   const failure = failureLog();
@@ -503,25 +589,39 @@ async function resolveFromURL<T>(
   return got;
 }
 
-/** Downloads a direct PDF link or an article landing page into Zotero. */
+const urlImports = new Map<string, Promise<ImportResult>>();
+
+/** Join a running download for the same parent. Different URLs can still
+ * identify the same PDF, so importPDFFile also compares the actual bytes. */
 export async function importPDFFromURL(
   url: string,
   target: PdfTarget,
-): Promise<ImportResult> {
+  deadline: number,
+): Promise<ImportResult | { status: "pending"; hint: string }> {
   checkDownloadURL(url);
-
-  if ("parent" in target) {
-    // Zotero names, records and saves the attachment the same way as Find Available PDF
-    const att = await resolveFromURL(url, (resolvers, options) =>
-      Attachments().addFileFromURLs(target.parent, resolvers, options),
-    );
-    return {
-      status: "attached",
-      attachmentKey: att.key,
-      parent: describeItem(target.parent),
-    };
+  if (Date.now() >= deadline)
+    throw new ToolError("No time left to start this download. Try again.");
+  const key =
+    "parent" in target ? JSON.stringify([target.parent.id, url]) : null;
+  let attempt = key ? urlImports.get(key) : undefined;
+  if (!attempt) {
+    attempt = downloadAndImport(url, target).finally(() => {
+      if (key) urlImports.delete(key);
+    });
+    if (key) urlImports.set(key, attempt);
   }
+  const result = await waitForDownload(attempt, deadline);
+  if (result !== "pending") return result;
+  return {
+    status: "pending",
+    hint: "The download or import is still running in Zotero. Check the target item or collection before retrying.",
+  };
+}
 
+async function downloadAndImport(
+  url: string,
+  target: PdfTarget,
+): Promise<ImportResult> {
   const tmp = tempPDFPath();
   try {
     const got = await resolveFromURL(url, (resolvers, options) =>
@@ -530,6 +630,7 @@ export async function importPDFFromURL(
         ...options,
       }),
     );
+    checkDownloadURL(got.url);
     return await importPDFFile(tmp, target, {
       ownTemp: true,
       fileBaseName: baseNameFromURL(got.url) ?? baseNameFromURL(url),

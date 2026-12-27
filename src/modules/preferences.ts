@@ -12,7 +12,7 @@ import { newStats } from "../s2/types";
 import { errorMessage } from "../mcp/errors";
 import { openSearchWindow } from "../gui/searchWindow";
 import { clearHistory } from "../gui/state";
-import { bridgeCommand } from "./bridge";
+import { bridgeCommand, shellArgument } from "./bridge";
 
 let paneID: string | undefined;
 
@@ -38,7 +38,7 @@ export function onPrefsLoad(win: Window) {
 
   const endpoint = () => `http://127.0.0.1:${serverPort()}${MCP_PATH}`;
   const command = () =>
-    `claude mcp add --transport http zotero-s2 ${endpoint()} --header "Authorization: Bearer ${getPref("mcpToken")}"`;
+    `claude mcp add --transport http zotero-s2 ${endpoint()} --header ${shellArgument(`Authorization: Bearer ${getPref("mcpToken")}`, Zotero.isWin)}`;
 
   const stdioCommand = () => bridgeCommand(getPref("mcpToken"), endpoint());
 
@@ -50,14 +50,26 @@ export function onPrefsLoad(win: Window) {
   };
   renderAccess();
 
+  const alive = () =>
+    !Components.utils.isDeadWrapper(doc) &&
+    !!doc.defaultView &&
+    !doc.defaultView.closed;
+  const feedback = new WeakMap<Element, { label: string; timer: number }>();
+
   // Briefly swaps a button's label to confirm an action
   const copyFeedback = (button: Element | null, text: string) => {
     // XUL buttons read `label` as a property since Zotero 8
     const btn = button as (Element & { label?: string }) | null;
     if (btn?.label) {
-      const label = btn.label;
+      const pending = feedback.get(btn);
+      if (pending) win.clearTimeout(pending.timer);
+      const label = pending?.label ?? btn.label;
       btn.label = text;
-      win.setTimeout(() => (btn.label = label), 1200);
+      const timer = win.setTimeout(() => {
+        feedback.delete(btn);
+        if (alive() && !Components.utils.isDeadWrapper(btn)) btn.label = label;
+      }, 1200);
+      feedback.set(btn, { label, timer });
     }
   };
   const copy = (text: string, button: Element | null) => {
@@ -92,27 +104,36 @@ export function onPrefsLoad(win: Window) {
     copyFeedback(e.target as Element, getString("history-cleared"));
   });
 
-  $("test")?.addEventListener("command", async () => {
+  const test = $("test");
+  test?.addEventListener("command", async () => {
+    if (test.disabled) return;
     const out = $<HTMLElement>("test-result")!;
-    const key = (
-      $<HTMLInputElement>("apikey")?.value ||
-      getPref("apiKey") ||
-      ""
-    ).trim();
+    const input = $("apikey");
+    const key = (input?.value ?? getPref("apiKey") ?? "").trim();
     if (!key) {
       out.textContent = getString("test-no-key");
       return;
     }
     out.textContent = getString("test-running");
-    const stats = newStats();
+    test.disabled = true;
     const start = Date.now();
+    const stats = newStats(start + 10_000);
     let error: string | undefined;
     try {
-      await getS2Client().searchPapers(stats, { query: "test", limit: 1 });
-      out.textContent = getString("test-ok");
+      await getS2Client().testKey(stats, key);
     } catch (e) {
-      error = errorMessage(e);
-      out.textContent = getString("test-failed", { args: { error } });
+      error = errorMessage(e).split(key).join("[redacted]");
+    } finally {
+      if (alive() && test.isConnected) {
+        test.disabled = false;
+        // A late answer belongs only to the key submitted.
+        out.textContent =
+          input && input.value.trim() !== key
+            ? ""
+            : error
+              ? getString("test-failed", { args: { error } })
+              : getString("test-ok");
+      }
     }
     record({
       time: start,
@@ -131,7 +152,7 @@ export function onPrefsLoad(win: Window) {
   renderLog();
   $("log-clear")?.addEventListener("command", () => clearEntries());
   const unsubscribe = onChange(() => {
-    if (Components.utils.isDeadWrapper(doc) || !doc.defaultView) {
+    if (!alive()) {
       unsubscribe();
       return;
     }

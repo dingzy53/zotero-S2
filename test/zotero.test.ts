@@ -6,7 +6,9 @@ import { S2Client } from "../src/s2/client";
 import { RateLimiter } from "../src/s2/rateLimiter";
 import { S2Paper, newStats } from "../src/s2/types";
 import { resolveCollection } from "../src/zotero/collections";
+import { describeItem, findExisting } from "../src/zotero/dedupe";
 import { createItem } from "../src/zotero/importer";
+import type { DownloadOptions, UrlResolver } from "../src/zotero/apis";
 import { MAX_PDF_BYTES, pdfDeps, writeTempPDF } from "../src/zotero/pdf";
 import { getEntries } from "../src/log/activity";
 import { runTool as runToolLogged } from "../src/mcp/runTool";
@@ -570,6 +572,41 @@ describe("zotero_attach_pdf", function () {
 });
 
 describe("zotero_find_in_library", function () {
+  it("prefers an exact DOI to an earlier partial DOI or arXiv match", async function () {
+    const other = new Zotero.Item("journalArticle");
+    other.setField("DOI", "10.9999/matching-probe-more");
+    other.setField("extra", "arXiv: 2301.91234v3 [cs.LG]");
+    const exact = new Zotero.Item("journalArticle");
+    exact.setField("extra", "DOI: 10.9999/matching-probe");
+    await other.saveTx();
+    await exact.saveTx();
+    try {
+      const result = await findExisting(exact.libraryID, {
+        doi: "10.9999/matching-probe",
+        arxiv: "2301.91234",
+      });
+      assert.equal(result?.id, exact.id);
+      assert.equal(
+        (await findExisting(other.libraryID, { arxiv: "2301.91234" }))?.id,
+        other.id,
+      );
+    } finally {
+      await exact.eraseTx();
+      await other.eraseTx();
+    }
+  });
+
+  it("keeps editors separate from personal and institutional authors", function () {
+    const book = new Zotero.Item("book");
+    book.setCreators([
+      { firstName: "Book", lastName: "Editor", creatorType: "editor" },
+      { name: "Example Group", creatorType: "author" },
+    ]);
+    const record = describeItem(book);
+    assert.deepEqual(record.authors, ["Example Group"]);
+    assert.deepEqual(record.editors, ["Book Editor"]);
+  });
+
   it("finds items by DOI without calling S2", async function () {
     const calls: string[] = [];
     const res = await runTool(
@@ -692,6 +729,36 @@ describe("zotero_enrich_items", function () {
       item.getField("extra") as string,
       `S2 Paper ID: ${DEEP_LEARNING.paperId}`,
     );
+  });
+
+  it("serializes concurrent overwrites and keeps the DOI on a book", async function () {
+    const item = new Zotero.Item("book");
+    item.setField("title", DEEP_LEARNING.title!);
+    await item.saveTx();
+    try {
+      const enrich = () =>
+        runTool("zotero_enrich_items", {
+          item_keys: [item.key],
+          overwrite: true,
+        });
+      const both = await Promise.all([enrich(), enrich()]);
+      assert.equal(
+        both.filter((res) => res.results[0].changed.includes("creators"))
+          .length,
+        1,
+      );
+      const doi = DEEP_LEARNING.externalIds!.DOI!;
+      const stored = Zotero.ItemFields.isValidForType(
+        Zotero.ItemFields.getID("DOI") as number,
+        item.itemTypeID,
+      )
+        ? item.getField("DOI")
+        : item.getField("extra");
+      assert.include(String(stored), doi);
+      assert.deepEqual((await enrich()).results[0].changed, []);
+    } finally {
+      await item.eraseTx();
+    }
   });
 
   it("fixes a wrong item type only when asked, and only on evidence", async function () {
@@ -834,6 +901,23 @@ describe("fields override on recommendations and author papers", function () {
     assert.equal(authorRaw.papers[0].paperId, ATTENTION.paperId);
     assert.property(authorRaw.papers[0], "externalIds");
     assert.match(calls[2], /\/author\/40348417\/papers\?.*fields=title/);
+  });
+
+  it("adds requested citation contexts to a custom field list once", async function () {
+    const calls: string[] = [];
+    await runTool(
+      "s2_get_citations",
+      {
+        paper_id: ATTENTION.paperId,
+        fields: "title,intents",
+        include_contexts: true,
+      },
+      calls,
+    );
+    assert.include(
+      decodeURIComponent(calls[0]),
+      "fields=title,intents,contexts,isInfluential",
+    );
   });
 
   it("drops the open-access disclaimer from raw papers", async function () {
@@ -1054,7 +1138,8 @@ describe("adding PDF files", function () {
     const cases: Array<[Record<string, unknown>, RegExp]> = [
       [{ path: "relative/paper.pdf" }, /absolute/],
       [{ path: PathUtils.join(dir, "missing.pdf") }, /No file/],
-      [{ path: dir }, /not a file/],
+      [{ path: dir }, /end in \.pdf/],
+      [{ path: PathUtils.join(dir, "missing.txt") }, /end in \.pdf/],
       [{ path: txt }, /end in \.pdf/],
       [{ path: html }, /not a PDF/],
       [{ path: empty }, /empty/],
@@ -1137,6 +1222,11 @@ describe("adding PDF files", function () {
         path: string,
         options: any,
       ) => {
+        assert.isFunction(options.onBeforeRequest);
+        assert.throws(
+          () => options.onBeforeRequest("http://localhost/"),
+          /public download URL/,
+        );
         seen.push(...resolvers);
         // Zotero reports each failed request, then carries on
         for (const e of errors) assert.isFalse(options.onRequestError(e));
@@ -1145,6 +1235,39 @@ describe("adding PDF files", function () {
         return { url: "https://example.org/files/landing.pdf", props: {} };
       };
     }
+
+    it("joins a pending URL import and deduplicates identical bytes from another URL", async function () {
+      const parent = await parentItem("Pending URL");
+      const bytes = pdfBytes();
+      const before = await tempLeftovers();
+      let downloads = 0;
+      api.downloadFirstAvailableFile = async (
+        _resolvers: unknown,
+        path: string,
+      ) => {
+        downloads++;
+        await Zotero.Promise.delay(350);
+        await IOUtils.write(path, bytes);
+        return { url: "https://example.org/file.pdf" };
+      };
+      const args = {
+        url: "https://example.org/page",
+        parent_item_key: parent.key,
+      };
+      const first = await runTool("zotero_add_pdf_from_url", args, [], 75);
+      assert.equal(first.status, "pending");
+      const second = await runTool("zotero_add_pdf_from_url", args);
+      assert.equal(second.status, "attached");
+      assert.equal(downloads, 1);
+      const same = await runTool("zotero_add_pdf_from_url", {
+        ...args,
+        url: "https://example.org/other",
+      });
+      assert.equal(same.status, "already");
+      assert.equal(same.attachmentKey, second.attachmentKey);
+      assert.lengthOf(pdfChildren(parent), 1);
+      assert.equal(await tempLeftovers(), before);
+    });
 
     it("follows a landing page for a parent item", async function () {
       stub(true);
@@ -1159,6 +1282,21 @@ describe("adding PDF files", function () {
         pageURL: "https://example.org/article/123",
       });
       assert.lengthOf(pdfChildren(parent), 1);
+    });
+
+    it("imports a decoded DOI as a single valid attachment filename", async function () {
+      api.downloadFirstAvailableFile = async (
+        _resolvers: unknown,
+        path: string,
+      ) => {
+        await IOUtils.write(path, pdfBytes());
+        return { url: "https://example.org/10.1234%2Fpaper.pdf", props: {} };
+      };
+      const result = await runTool("zotero_add_pdf_from_url", {
+        url: "https://example.org/article",
+        recognize: false,
+      });
+      assert.equal(track(result).attachmentFilename, "10.1234-paper.pdf");
     });
 
     it("saves a landing page's PDF standalone", async function () {
@@ -1236,9 +1374,15 @@ describe("adding PDF files", function () {
     it("downloads a file the site sends with another content type", async function () {
       // Zotero's page handling skips it; the plain download then gets it
       api.downloadFirstAvailableFile = async (
-        resolvers: any[],
+        resolvers: UrlResolver[],
         path: string,
+        options: DownloadOptions,
       ) => {
+        assert.isFunction(options.onBeforeRequest);
+        assert.throws(
+          () => options.onBeforeRequest!("http://localhost/"),
+          /public download URL/,
+        );
         seen.push(...resolvers);
         if (!resolvers[0].url) return false;
         await IOUtils.write(path, pdfBytes());

@@ -24,9 +24,11 @@ npm run lint:check   # prettier + eslint (lint:fix to apply)
 npm test             # mocha inside a real Zotero, in watch mode
 npx zotero-plugin test --no-watch --exit-on-finish   # one CI-style run
 npm run test:bridge  # the stdio bridge, in plain Node (no Zotero)
+npm run test:offline # pure fixture suites, with no local server
+npm run test:bibtex  # validates generated .bib files when Biber is installed
 ```
 
-Before opening a pull request, run `npm run build`, `npm run lint:check`, `npm run test:bridge` and the CI-style test run. All four must pass.
+Before opening a pull request, run `npm run build`, `npm run lint:check`, `npm run test:offline`, `npm run test:bridge`, `npm run test:bibtex` and the CI-style test run. CI installs Biber to ensure the validation runs.
 
 ## Tests
 

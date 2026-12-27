@@ -145,6 +145,20 @@ describe("backoffDelay", function () {
     );
   });
 
+  it("resolves HTTP dates against the supplied clock and caps jitter", async function () {
+    const { s2, limiter } = client([
+      async () =>
+        response(429, {}, { "Retry-After": new Date(1_007_000).toUTCString() }),
+      async () => response(200, {}),
+    ]);
+    await s2.searchPapers(newStats(), { query: "x" });
+    assert.deepEqual(limiter.pauses, [7000]);
+    assert.equal(
+      backoffDelay(7, "  ", () => 0.999),
+      60_000,
+    );
+  });
+
   it("honors a larger Retry-After", function () {
     assert.equal(
       backoffDelay(0, "5", () => 0),
@@ -165,6 +179,24 @@ describe("backoffDelay", function () {
 });
 
 describe("S2Client", function () {
+  it("tests an edited key without changing the saved key or bypassing the limiter", async function () {
+    const { s2, clock, seen } = client(
+      [async () => response(200, { data: [] })],
+      "saved",
+    );
+    await s2.testKey(newStats(clock.now() + 10_000), " edited ");
+    assert.equal(seen[0].headers["x-api-key"], "edited");
+    assert.equal(seen[0].timeoutMs, 10_000);
+    assert.instanceOf(
+      await s2.testKey(newStats(), " ").catch((e) => e),
+      S2Error,
+    );
+    await s2.searchPapers(newStats(), { query: "x" });
+    assert.lengthOf(seen, 2);
+    assert.equal(seen[1].headers["x-api-key"], "saved");
+    assert.isAtLeast(clock.now(), 1050);
+  });
+
   it("sends the API key header", async function () {
     const { s2, seen } = client([async () => response(200, { data: [] })]);
     await s2.searchPapers(newStats(), { query: "x" });
@@ -198,6 +230,31 @@ describe("S2Client", function () {
     assert.include(clock.sleeps, 2000);
     // Only the 429 holds back every other caller
     assert.deepEqual(limiter.pauses, [3000]);
+  });
+
+  it("retries malformed HTTP successes once without mistaking them for an empty search", async function () {
+    const { s2, seen } = client([
+      async () => response(200, null),
+      async () => response(200, { data: [] }),
+    ]);
+    const stats = newStats();
+    assert.deepEqual(await s2.searchPapers(stats, { query: "x" }), {
+      data: [],
+    });
+    assert.lengthOf(seen, 2);
+    assert.equal(stats.retries, 1);
+    const broken = client([async () => response(200, "not JSON")]);
+    const error = await broken.s2.matchTitle(newStats(), "x").catch((e) => e);
+    assert.instanceOf(error, S2Error);
+    assert.include(error.message, "non-JSON");
+    assert.lengthOf(broken.seen, 2);
+  });
+
+  it("rejects a truncated batch before rows can be matched to the wrong IDs", async function () {
+    const { s2 } = client([async () => response(200, [null])]);
+    const error = await s2.paperBatch(newStats(), ["A", "B"]).catch((e) => e);
+    assert.instanceOf(error, S2Error);
+    assert.include(error.message, "incomplete paper batch");
   });
 
   it("retries network errors (status 0 / thrown)", async function () {
@@ -372,6 +429,29 @@ describe("S2Client", function () {
     const err = await denied.matchTitle(newStats(), "x").catch((e) => e);
     assert.instanceOf(err, S2Error);
     assert.equal(err.status, 403);
+  });
+
+  it("distinguishes numeric authors from URL and DOI paper identifiers", async function () {
+    const { s2, seen } = client([async () => response(200, {})]);
+    const invalid = await s2
+      .authorPapers(newStats(), "author/name", {})
+      .catch((e) => e);
+    assert.instanceOf(invalid, S2Error);
+    assert.lengthOf(seen, 0);
+    await s2.authorPapers(newStats(), " 1234 ", {});
+    await s2.paperRelations(
+      newStats(),
+      "references",
+      "URL:https://example.org/a/b?q=1",
+      {},
+    );
+    await s2.recommendForPaper(newStats(), "DOI:10.1000/foo", {});
+    assert.include(seen[0].url, "/author/1234/papers");
+    assert.include(
+      seen[1].url,
+      "/paper/URL:https%3A%2F%2Fexample.org%2Fa%2Fb%3Fq%3D1/references",
+    );
+    assert.include(seen[2].url, "/forpaper/DOI:10.1000/foo");
   });
 
   it("builds the batch request and flag-style query params", async function () {

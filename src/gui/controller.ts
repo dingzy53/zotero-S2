@@ -1,3 +1,4 @@
+import { decodeEntities } from "../utils/text";
 import { config } from "../../package.json";
 import { FluentMessageId } from "../../typings/i10n";
 import { getPrefsPaneID } from "../modules/preferences";
@@ -19,6 +20,7 @@ import {
   RELEVANCE_CAP,
   SearchForm,
   ToolRequest,
+  activeFilterCount,
   authorsFromResult,
   canNext,
   canPrev,
@@ -27,6 +29,7 @@ import {
   pageRange,
   pagingFromResult,
   papersFromResult,
+  uniquePapers,
   planSearch,
 } from "./model";
 import { AddBar, AddHost, LibraryBadges, defaultTarget } from "./addBar";
@@ -69,6 +72,7 @@ export class SearchController implements ViewHost, AddHost {
   /** False once the window closes; checked after every await. */
   alive = true;
   private generation = 0;
+  private exporting = false;
   viewKind: ViewKind = "table";
   private view!: ResultsView;
   private noSelection = new Set<string>();
@@ -79,7 +83,7 @@ export class SearchController implements ViewHost, AddHost {
     author: (id, name) => this.authorPapers(id, name),
   };
   readonly addBar: AddBar;
-  private badges = new LibraryBadges(() => this.refreshMarks());
+  private badges = new LibraryBadges((ids) => this.refreshMarks(ids));
   private outcomes = new Map<string, string>();
   private lastError: string | null = null;
 
@@ -123,7 +127,7 @@ export class SearchController implements ViewHost, AddHost {
     this.viewKind = kind;
     this.$("root").dataset.view = kind;
     for (const b of this.doc.querySelectorAll<HTMLElement>("[data-view]")) {
-      b.setAttribute("aria-checked", String(b.dataset.view === kind));
+      b.setAttribute("aria-pressed", String(b.dataset.view === kind));
     }
     const results = this.$("results");
     this.view =
@@ -183,6 +187,7 @@ export class SearchController implements ViewHost, AddHost {
 
   afterAdd() {
     this.badges.clear();
+    this.refreshMarks();
     this.checkBadges();
   }
 
@@ -196,19 +201,26 @@ export class SearchController implements ViewHost, AddHost {
     if (current) this.badges.check(this.addBar.libraryID, current.papers);
   }
 
-  private refreshMarks() {
-    this.view.refresh();
-    this.renderDetail();
+  private refreshMarks(ids?: string[]) {
+    this.view.refresh(ids);
+    if (!ids || (this.focused && ids.includes(this.focused)))
+      this.renderDetail();
   }
 
-  private showInZotero(p: S2Paper) {
+  private async showInZotero(p: S2Paper) {
     const key = this.inLibrary(p);
     if (!key) return;
     const item = Zotero.Items.getByLibraryAndKey(this.addBar.libraryID, key);
     if (!item) return;
     const win = Zotero.getMainWindow();
-    (Zotero.getActiveZoteroPane() as any)?.selectItem(item.id);
-    win?.focus();
+    if (!win || win.closed) return;
+    try {
+      await win.ZoteroPane.selectItem(item.id);
+      if (!win.closed) win.focus();
+    } catch (e) {
+      Zotero.logError(e as Error);
+      if (this.alive) this.showError(errorMessage(e));
+    }
   }
 
   onOpen(paper: S2Paper) {
@@ -225,6 +237,15 @@ export class SearchController implements ViewHost, AddHost {
         this.setMode(button.dataset.mode as Mode),
       );
     }
+    this.$("cancel").addEventListener("click", () => {
+      // The shared request may already be running. Ignore its result while
+      // still accounting for the request in the global rate limit.
+      if (!this.busy) return;
+      this.generation++;
+      this.setBusy(false);
+      this.$("query").focus();
+    });
+    this.$("filters").addEventListener("input", () => this.renderFilterCount());
     this.$("search").addEventListener("click", () => this.search());
     this.$("query").addEventListener("keydown", (e: KeyboardEvent) => {
       if (e.key === "Enter") {
@@ -300,10 +321,7 @@ export class SearchController implements ViewHost, AddHost {
     for (const button of this.doc.querySelectorAll<HTMLElement>(
       ".s2-modes [data-mode]",
     )) {
-      button.setAttribute(
-        "aria-selected",
-        String(button.dataset.mode === mode),
-      );
+      button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
     }
     const filters = this.$("filters");
     filters.hidden = mode !== "advanced" && mode !== "bulk";
@@ -356,6 +374,23 @@ export class SearchController implements ViewHost, AddHost {
       )) {
         box.checked = values.includes(box.value);
       }
+    }
+    this.renderFilterCount();
+  }
+
+  private renderFilterCount() {
+    const filters = this.readFilters();
+    const count = activeFilterCount(filters);
+    this.$("filter-count").textContent = count
+      ? getString("gui-filters-active", { args: { count } })
+      : "";
+    for (const [id, values] of [
+      ["fields-of-study", filters.fieldsOfStudy],
+      ["publication-types", filters.publicationTypes],
+    ] as const) {
+      this.$(id + "-count").textContent = values.length
+        ? ` (${values.length})`
+        : "";
     }
   }
 
@@ -422,13 +457,20 @@ export class SearchController implements ViewHost, AddHost {
       if (gen === this.generation && this.busy)
         this.setStatus(getString("gui-status-waiting"));
     }, WAITING_AFTER_MS);
-    const outcome = await callTool(request.tool, {
-      ...request.args,
-      ...opts.page,
-    });
+    let outcome;
+    try {
+      outcome = await callTool(request.tool, {
+        ...request.args,
+        ...opts.page,
+      });
+    } finally {
+      // Closing a window cancels its timers. A superseding search does not.
+      if (this.alive) {
+        this.win.clearTimeout(waiting);
+        if (gen === this.generation) this.setBusy(false);
+      }
+    }
     if (gen !== this.generation || !this.alive) return false;
-    this.win.clearTimeout(waiting);
-    this.setBusy(false);
     if (!outcome.ok) {
       this.showError(outcome.message);
       this.renderStatus();
@@ -451,7 +493,9 @@ export class SearchController implements ViewHost, AddHost {
     );
     const current = this.current;
     if ((opts.page || opts.append) && current) {
-      current.papers = opts.append ? [...current.papers, ...papers] : papers;
+      current.papers = uniquePapers(
+        opts.append ? [...current.papers, ...papers] : papers,
+      );
       current.authors = authors;
       current.paging = paging;
       if (!opts.append) {
@@ -463,7 +507,7 @@ export class SearchController implements ViewHost, AddHost {
         label: opts.label ?? "",
         request,
         paging,
-        papers,
+        papers: uniquePapers(papers),
         authors,
         selection: new Set(),
         focused: null,
@@ -580,6 +624,10 @@ export class SearchController implements ViewHost, AddHost {
   }
 
   async export(format: ExportFormat, copy = false) {
+    if (this.exporting || !this.alive) return;
+    this.exporting = true;
+    const button = this.$<HTMLButtonElement>("export");
+    button.disabled = true;
     try {
       await this.exportUnguarded(format, copy);
     } catch (e) {
@@ -588,6 +636,9 @@ export class SearchController implements ViewHost, AddHost {
       if (!this.alive) return;
       this.showHint(null);
       this.showError(errorMessage(e));
+    } finally {
+      this.exporting = false;
+      if (this.alive) button.disabled = false;
     }
   }
 
@@ -634,7 +685,7 @@ export class SearchController implements ViewHost, AddHost {
   /** Citations, references or recommendations of a paper, as a new level. */
   related(p: S2Paper, kind: RelatedKind) {
     if (this.busy) return;
-    const title = p.title ?? p.paperId;
+    const title = decodeEntities(p.title) ?? p.paperId;
     const request: ToolRequest =
       kind === "recommendations"
         ? {
@@ -752,7 +803,7 @@ export class SearchController implements ViewHost, AddHost {
       if (last) {
         trail.append(el(this.doc, "strong", { text: label }));
       } else {
-        const a = el(this.doc, "a", { class: "s2-link", text: label });
+        const a = el(this.doc, "button", { class: "s2-link", text: label });
         a.addEventListener("click", () => this.goBack(i));
         trail.append(a);
       }
@@ -801,7 +852,9 @@ export class SearchController implements ViewHost, AddHost {
         "tr",
         { class: "s2-author-row", "data-id": a.authorId },
         [
-          el(doc, "td", { class: "s2-col-title", text: a.name }),
+          el(doc, "td", { class: "s2-col-title" }, [
+            el(doc, "button", { class: "s2-link", text: a.name }),
+          ]),
           el(doc, "td", { text: (a.affiliations ?? []).join("; ") }),
           el(doc, "td", {
             class: "s2-col-citations",
@@ -899,7 +952,8 @@ export class SearchController implements ViewHost, AddHost {
 
   private setBusy(busy: boolean) {
     this.busy = busy;
-    this.$<HTMLButtonElement>("search").disabled = busy;
+    this.$("search").hidden = busy;
+    this.$("cancel").hidden = !busy;
     this.doc.documentElement?.toggleAttribute("busy", busy);
     if (busy) this.setStatus(getString("gui-status-searching"));
     this.renderStatus();

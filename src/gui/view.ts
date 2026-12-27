@@ -17,6 +17,6 @@ export interface ViewHost {
 export interface ResultsView {
   render(papers: readonly S2Paper[]): void;
   /** Cheap refresh of selection, badges and outcomes without rebuilding. */
-  refresh(): void;
+  refresh(ids?: Iterable<string>): void;
   destroy(): void;
 }

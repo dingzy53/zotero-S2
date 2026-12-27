@@ -1,3 +1,4 @@
+import { saveEdit } from "./apis";
 import { RateLimiter } from "../s2/rateLimiter";
 import { S2Paper } from "../s2/types";
 import { MappedItem, mergeExtra, s2ToZotero } from "./s2ToZotero";
@@ -19,8 +20,12 @@ export function applyMapped(
   onlyEmpty: boolean,
 ): string[] {
   const changed: string[] = [];
+  const lines = [...mapped.extra];
   for (const [field, value] of Object.entries(mapped.fields)) {
-    if (!isValidField(item.itemTypeID, field)) continue;
+    if (!isValidField(item.itemTypeID, field)) {
+      if (field === "DOI") lines.unshift(`DOI: ${value}`);
+      continue;
+    }
     const current = item.getField(field) as string;
     if (onlyEmpty && current) continue;
     if (current === value) continue;
@@ -28,11 +33,22 @@ export function applyMapped(
     changed.push(field);
   }
   if (mapped.creators.length && (!onlyEmpty || !item.numCreators())) {
-    item.setCreators(mapped.creators);
-    changed.push("creators");
+    const current = item.getCreatorsJSON();
+    if (
+      current.length !== mapped.creators.length ||
+      mapped.creators.some(
+        (incoming, i) =>
+          current[i].creatorType !== incoming.creatorType ||
+          current[i].firstName !== incoming.firstName ||
+          current[i].lastName !== incoming.lastName,
+      )
+    ) {
+      item.setCreators(mapped.creators);
+      changed.push("creators");
+    }
   }
   const extra = item.getField("extra") as string;
-  const merged = mergeExtra(extra, mapped.extra);
+  const merged = mergeExtra(extra, lines);
   if (merged !== extra) {
     item.setField("extra", merged);
     changed.push("extra");
@@ -50,9 +66,6 @@ async function createFromS2(
   mapped.fields.libraryCatalog = "Semantic Scholar";
   const item = new Zotero.Item(mapped.itemType as any);
   item.libraryID = libraryID;
-  if (!isValidField(item.itemTypeID, "DOI") && mapped.fields.DOI) {
-    mapped.extra.unshift(`DOI: ${mapped.fields.DOI}`);
-  }
   applyMapped(item, mapped, false);
   if (collectionID) item.setCollections([collectionID]);
   await item.saveTx();
@@ -148,11 +161,14 @@ export async function addTagsAndNote(
   note: string | undefined,
 ): Promise<void> {
   if (tags?.length) {
-    for (const tag of tags) item.addTag(tag);
-    await item.saveTx();
+    const missing = tags.filter((tag) => !item.hasTag(tag));
+    if (missing.length) {
+      for (const tag of missing) item.addTag(tag);
+      await saveEdit(item, "add-tag");
+    }
   }
   if (note) {
-    const html = note.startsWith("<") ? note : `<p>${escapeHTML(note)}</p>`;
+    const html = noteHTML(note);
     // Keep repeated calls idempotent: don't add the same note twice
     const exists = item
       .getNotes()
@@ -167,10 +183,17 @@ export async function addTagsAndNote(
   }
 }
 
+/** A scientific inequality such as <0.05 is text, not a markup delimiter. */
+export function noteHTML(note: string): string {
+  const markup =
+    /^\s*<(?:p|div|ul|ol|li|h[1-6]|blockquote|pre|table|span|strong|em|b|i|a|code|br)(?:\s+[^<>]*)?\/?>/i;
+  return markup.test(note) ? note : `<p>${escapeHTML(note)}</p>`;
+}
+
 function escapeHTML(s: string): string {
   return s
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/\n/g, "<br/>");
+    .replace(/\r\n?|\n/g, "<br/>");
 }
