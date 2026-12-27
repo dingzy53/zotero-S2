@@ -126,7 +126,7 @@ export class SearchController implements ViewHost, AddHost {
     this.viewKind = kind;
     this.$("root").dataset.view = kind;
     for (const b of this.doc.querySelectorAll<HTMLElement>("[data-view]")) {
-      b.setAttribute("aria-checked", String(b.dataset.view === kind));
+      b.setAttribute("aria-pressed", String(b.dataset.view === kind));
     }
     const results = this.$("results");
     this.view =
@@ -311,10 +311,7 @@ export class SearchController implements ViewHost, AddHost {
     for (const button of this.doc.querySelectorAll<HTMLElement>(
       ".s2-modes [data-mode]",
     )) {
-      button.setAttribute(
-        "aria-selected",
-        String(button.dataset.mode === mode),
-      );
+      button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
     }
     const filters = this.$("filters");
     filters.hidden = mode !== "advanced" && mode !== "bulk";
@@ -779,7 +776,7 @@ export class SearchController implements ViewHost, AddHost {
       if (last) {
         trail.append(el(this.doc, "strong", { text: label }));
       } else {
-        const a = el(this.doc, "a", { class: "s2-link", text: label });
+        const a = el(this.doc, "button", { class: "s2-link", text: label });
         a.addEventListener("click", () => this.goBack(i));
         trail.append(a);
       }
@@ -828,7 +825,9 @@ export class SearchController implements ViewHost, AddHost {
         "tr",
         { class: "s2-author-row", "data-id": a.authorId },
         [
-          el(doc, "td", { class: "s2-col-title", text: a.name }),
+          el(doc, "td", { class: "s2-col-title" }, [
+            el(doc, "button", { class: "s2-link", text: a.name }),
+          ]),
           el(doc, "td", { text: (a.affiliations ?? []).join("; ") }),
           el(doc, "td", {
             class: "s2-col-citations",

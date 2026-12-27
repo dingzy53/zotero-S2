@@ -79,8 +79,7 @@
   border-end-end-radius: 5px !important;
 }
 
-.s2-modes button[aria-selected="true"],
-.s2-modes button[aria-checked="true"] {
+.s2-modes button[aria-pressed="true"] {
   background: var(--fill-quinary);
   font-weight: 600;
 }
@@ -155,7 +154,11 @@
   flex: 1;
   min-width: 0;
   overflow: auto;
-  outline: none;
+}
+
+#s2-root :is(button, a, #s2-results):focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: -2px;
 }
 
 .s2-empty {
@@ -328,6 +331,15 @@
   color: LinkText;
   text-decoration: none;
   cursor: pointer;
+}
+
+#s2-root button.s2-link {
+  background: none;
+  color: LinkText;
+  border: none;
+  padding: 0;
+  font: inherit;
+  text-align: start;
 }
 
 .s2-link:hover {

@@ -348,7 +348,7 @@ describe("search window: related and authors", function () {
     assert.match(calls[0], /\/author\/search\?/);
     const row = doc.querySelector(".s2-author-row") as HTMLElement;
     assert.include(row.textContent, "Google");
-    row.click();
+    row.querySelector("button")!.click();
     await waitFor(() => ctl.stack.length === 2 && !ctl.busy, "author papers");
     assert.match(calls[1], /\/author\/40348417\/papers\?/);
     assert.include(
@@ -360,7 +360,9 @@ describe("search window: related and authors", function () {
     rows(doc)[0].dispatchEvent(
       new (doc.defaultView as any).MouseEvent("mousedown", { bubbles: true }),
     );
-    const name = doc.querySelector("#s2-detail .s2-authors a") as HTMLElement;
+    const name = doc.querySelector(
+      "#s2-detail .s2-authors button",
+    ) as HTMLElement;
     name.click();
     await waitFor(() => ctl.stack.length === 3 && !ctl.busy, "nested author");
   });

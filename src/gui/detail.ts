@@ -109,8 +109,7 @@ export function authorsList(
       const label = decodeEntities(a.name);
       const sep = i < authors.length - 1 ? ", " : "";
       if (!a.authorId || !actions.author) return [`${label}${sep}`];
-      // No href: a click lists the author's papers here, not in a browser
-      const name = el(doc, "a", {
+      const name = el(doc, "button", {
         class: "s2-link",
         text: label,
         title: getString("gui-author-papers", { args: { name: label } }),
