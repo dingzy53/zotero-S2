@@ -182,11 +182,30 @@ describe("search window: searching", function () {
     const box = doc.querySelector(
       '#s2-fields-of-study input[value="Computer Science"]',
     ) as HTMLInputElement;
-    box.checked = true;
+    box.click();
+    assert.include(
+      doc.getElementById("s2-fields-of-study-count")!.textContent,
+      "1",
+    );
+    assert.include(doc.getElementById("s2-filter-count")!.textContent, "2");
     await ctl.search();
     assert.isTrue(doc.getElementById("s2-banner")!.hidden);
     assert.match(calls[0], /year=2020-/);
     assert.match(calls[0], /fieldsOfStudy=Computer(\+|%20)Science/);
+  });
+
+  it("ignores a late response after Stop waiting", async function () {
+    const { doc, ctl } = await openWindow();
+    setQuery(doc, "attention");
+    const pending = ctl.search();
+    const cancel = doc.getElementById("s2-cancel") as HTMLButtonElement;
+    assert.isFalse(cancel.hidden);
+    cancel.click();
+    assert.isFalse(ctl.busy);
+    await pending;
+    assert.lengthOf(rows(doc), 0);
+    await ctl.search();
+    assert.lengthOf(rows(doc), FIXTURES.length);
   });
 
   it("explains a missing API key with a settings button", async function () {

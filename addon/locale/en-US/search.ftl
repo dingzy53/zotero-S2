@@ -24,6 +24,7 @@ search-query-authors =
     .placeholder = Author name
     .aria-label = Author name
 search-run = Search
+search-cancel = Stop waiting
 search-filter-year = Year
 search-filter-from =
     .aria-label = First year

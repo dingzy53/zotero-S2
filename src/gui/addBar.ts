@@ -256,6 +256,7 @@ export class AddBar {
         existing: number;
         failed: number;
         pdfAttached: number;
+        pdfPending: number;
       };
       results: AddResultRow[];
     };
@@ -263,16 +264,18 @@ export class AddBar {
       this.host.setOutcome(row.id, describeOutcome(row));
     }
     const s = value.summary;
-    this.host.showHint(
-      getString("gui-add-summary", {
-        args: {
-          added: s.added,
-          existing: s.existing,
-          failed: s.failed,
-          pdfs: s.pdfAttached,
-        },
-      }),
-    );
+    const summary = getString("gui-add-summary", {
+      args: {
+        added: s.added,
+        existing: s.existing,
+        failed: s.failed,
+        pdfs: s.pdfAttached,
+      },
+    });
+    const pending = s.pdfPending
+      ? " · " + getString("gui-pdf-pending", { args: { count: s.pdfPending } })
+      : "";
+    this.host.showHint(summary + pending);
     if (
       this.libraryID === target.libraryID &&
       (value.collection?.created || target.create)

@@ -50,6 +50,11 @@
         class="s2-primary"
         data-l10n-id="search-run"
       />
+      <html:button
+        id="s2-cancel"
+        hidden="hidden"
+        data-l10n-id="search-cancel"
+      />
       <button id="s2-export" type="menu" data-l10n-id="search-export">
         <menupopup id="s2-export-popup">
           <menuitem
@@ -152,6 +157,7 @@
             />
           </menupopup>
         </menulist>
+        <html:span id="s2-filter-count" class="s2-muted"></html:span>
         <html:button id="s2-filters-reset" data-l10n-id="search-filter-reset" />
       </html:div>
       <html:details class="s2-bulk-only" id="s2-syntax">
@@ -190,11 +196,17 @@
         </html:p>
       </html:details>
       <html:details>
-        <html:summary data-l10n-id="search-filter-fields"></html:summary>
+        <html:summary
+          ><html:span data-l10n-id="search-filter-fields"></html:span
+          ><html:span id="s2-fields-of-study-count"></html:span
+        ></html:summary>
         <html:div id="s2-fields-of-study" class="s2-check-grid"></html:div>
       </html:details>
       <html:details>
-        <html:summary data-l10n-id="search-filter-types"></html:summary>
+        <html:summary
+          ><html:span data-l10n-id="search-filter-types"></html:span
+          ><html:span id="s2-publication-types-count"></html:span
+        ></html:summary>
         <html:div id="s2-publication-types" class="s2-check-grid"></html:div>
       </html:details>
     </html:section>

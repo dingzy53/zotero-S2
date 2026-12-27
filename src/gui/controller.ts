@@ -20,6 +20,7 @@ import {
   RELEVANCE_CAP,
   SearchForm,
   ToolRequest,
+  activeFilterCount,
   authorsFromResult,
   canNext,
   canPrev,
@@ -236,6 +237,15 @@ export class SearchController implements ViewHost, AddHost {
         this.setMode(button.dataset.mode as Mode),
       );
     }
+    this.$("cancel").addEventListener("click", () => {
+      // The shared request may already be running. Ignore its result while
+      // still accounting for the request in the global rate limit.
+      if (!this.busy) return;
+      this.generation++;
+      this.setBusy(false);
+      this.$("query").focus();
+    });
+    this.$("filters").addEventListener("input", () => this.renderFilterCount());
     this.$("search").addEventListener("click", () => this.search());
     this.$("query").addEventListener("keydown", (e: KeyboardEvent) => {
       if (e.key === "Enter") {
@@ -364,6 +374,23 @@ export class SearchController implements ViewHost, AddHost {
       )) {
         box.checked = values.includes(box.value);
       }
+    }
+    this.renderFilterCount();
+  }
+
+  private renderFilterCount() {
+    const filters = this.readFilters();
+    const count = activeFilterCount(filters);
+    this.$("filter-count").textContent = count
+      ? getString("gui-filters-active", { args: { count } })
+      : "";
+    for (const [id, values] of [
+      ["fields-of-study", filters.fieldsOfStudy],
+      ["publication-types", filters.publicationTypes],
+    ] as const) {
+      this.$(id + "-count").textContent = values.length
+        ? ` (${values.length})`
+        : "";
     }
   }
 
@@ -925,7 +952,8 @@ export class SearchController implements ViewHost, AddHost {
 
   private setBusy(busy: boolean) {
     this.busy = busy;
-    this.$<HTMLButtonElement>("search").disabled = busy;
+    this.$("search").hidden = busy;
+    this.$("cancel").hidden = !busy;
     this.doc.documentElement?.toggleAttribute("busy", busy);
     if (busy) this.setStatus(getString("gui-status-searching"));
     this.renderStatus();
