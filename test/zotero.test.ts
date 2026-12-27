@@ -6,6 +6,7 @@ import { S2Client } from "../src/s2/client";
 import { RateLimiter } from "../src/s2/rateLimiter";
 import { S2Paper, newStats } from "../src/s2/types";
 import { resolveCollection } from "../src/zotero/collections";
+import { findExisting } from "../src/zotero/dedupe";
 import { createItem } from "../src/zotero/importer";
 import { MAX_PDF_BYTES, pdfDeps, writeTempPDF } from "../src/zotero/pdf";
 import { getEntries } from "../src/log/activity";
@@ -570,6 +571,30 @@ describe("zotero_attach_pdf", function () {
 });
 
 describe("zotero_find_in_library", function () {
+  it("prefers an exact DOI to an earlier partial DOI or arXiv match", async function () {
+    const other = new Zotero.Item("journalArticle");
+    other.setField("DOI", "10.9999/matching-probe-more");
+    other.setField("extra", "arXiv: 2301.91234v3 [cs.LG]");
+    const exact = new Zotero.Item("journalArticle");
+    exact.setField("extra", "DOI: 10.9999/matching-probe");
+    await other.saveTx();
+    await exact.saveTx();
+    try {
+      const result = await findExisting(exact.libraryID, {
+        doi: "10.9999/matching-probe",
+        arxiv: "2301.91234",
+      });
+      assert.equal(result?.id, exact.id);
+      assert.equal(
+        (await findExisting(other.libraryID, { arxiv: "2301.91234" }))?.id,
+        other.id,
+      );
+    } finally {
+      await exact.eraseTx();
+      await other.eraseTx();
+    }
+  });
+
   it("finds items by DOI without calling S2", async function () {
     const calls: string[] = [];
     const res = await runTool(
